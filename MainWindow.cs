@@ -256,6 +256,7 @@ class MainWindow : Window
         {
             if (!string.IsNullOrEmpty(s.Detail)) detail.Text = s.Detail;
             frac = Math.Clamp(s.Frac, 0, 1);
+            if (s.Estimate > 0) fileEstimate = s.Estimate;   // from this PC's speed test: a time left straight away
         });
 
         while (true)
@@ -266,6 +267,8 @@ class MainWindow : Window
                 if (!Program.Pending.TryDequeue(out path)) break;
             }
             frac = 0;
+            fileEstimate = -1;
+            fileStarted = DateTime.Now;
             UpdateCount();
             bool setup = path.StartsWith(Program.SetupAiJob);
             var setupModel = setup ? Ai.Find(path.Substring(Program.SetupAiJob.Length).Trim(':')) ?? Ai.Current : null;
@@ -309,26 +312,59 @@ class MainWindow : Window
         // would make the first guesses far too long)
         if (workStart < 0 && overall > 0.005) { workStart = spent; workStartDone = overall; }
         double doneSince = overall - workStartDone, timeSince = spent - workStart;
-        if (workStart >= 0 && !(doneSince > 0.1 || (doneSince > 0.03 && timeSince > 15)))
-            eta.Text = "Calculating time left…";             // too early: one slow picture would give a wild guess
-        else if (workStart >= 0)
+        bool liveReady = workStart >= 0 && (doneSince > 0.1 || (doneSince > 0.03 && timeSince > 15));
+        double live = liveReady ? timeSince * (1 - overall) / doneSince : -1;   // speed so far × part still to do
+
+        double left;
+        if (total == 1 && fileEstimate > 0)
         {
-            // time left = speed so far × part still to do; smoothed so the number doesn't jump up and down
-            double left = timeSince * (1 - overall) / doneSince;
-            smoothLeft = smoothLeft < 0 ? left : 0.85 * smoothLeft + 0.15 * left;
-            double s = Math.Max(0, smoothLeft - 0.25);       // this tick is a quarter second later
-            smoothLeft = s;
-            eta.Text = s >= 90 ? $"About {Math.Max(2, (int)Math.Round(s / 60))} min left"
-                     : s >= 50 ? "About 1 min left"
-                     : s >= 8 ? $"About {(int)Math.Round(s / 5) * 5} seconds left"
-                     : "Almost done";
-            if (spent - lastEtaLog >= 10) { lastEtaLog = spent; Log.Write($"time left shown: {eta.Text} (guess {s:0} s)"); }
+            // one file with an estimate from this PC's speed test: shown at once (no "Calculating…"); as the file
+            // goes on, the live speed counts more and more, so a busy PC or an unusual file corrects it
+            double sinceFile = (DateTime.Now - fileStarted).TotalSeconds;
+            double model = Math.Max(3, frac > 0 ? fileEstimate * (1 - frac) : fileEstimate - sinceFile);
+            double trustLive = live < 0 ? 0 : Math.Clamp((doneSince - 0.05) / 0.45, 0, 1);
+            left = (1 - trustLive) * model + trustLive * live;
         }
+        else if (!liveReady)
+        {
+            if (workStart >= 0) eta.Text = "Calculating time left…";   // too early: one slow picture would give a wild guess
+            return;
+        }
+        else left = live;
+
+        // A guess only changes when the file reports progress (a page or a picture done), so between two reports it
+        // is counted down with the clock: "time left at the last report" minus the time since.
+        if (overall != lastOverall || targetAt == default)
+        {
+            lastOverall = overall;
+            targetLeft = left;
+            targetAt = DateTime.Now;
+        }
+        double target = Math.Max(1, targetLeft - (DateTime.Now - targetAt).TotalSeconds);
+
+        // The shown number ticks down every second like a timer, and moves gently towards the newest guess
+        // (about 2-3 seconds to catch up) instead of jumping.
+        double dt = shownAt == default ? 0 : (DateTime.Now - shownAt).TotalSeconds;
+        shownAt = DateTime.Now;
+        shownLeft = shownLeft < 0 ? target : Math.Max(0, shownLeft - dt);
+        // a longer guess (things got slower) is followed quickly; a shorter one only gently, so quick text pages
+        // near the end can't make the timer race ahead
+        shownLeft += (target - shownLeft) * (target > shownLeft ? 0.12 : 0.03);
+        int s = (int)Math.Round(shownLeft);
+        eta.Text = s >= 60 * 60 ? $"About {s / 3600} h {s % 3600 / 60} min left"
+                 : s >= 60 ? (s % 60 == 0 ? $"About {s / 60} min left" : $"About {s / 60} min {s % 60} s left")
+                 : s >= 3 ? $"About {s} seconds left"
+                 : "Almost done";
+        if (spent - lastEtaLog >= 10) { lastEtaLog = spent; Log.Write($"time left shown: {eta.Text} (guess {shownLeft:0} s)"); }
     }
 
-    double lastEtaLog, workStart = -1, workStartDone;
+    double shownLeft = -1, targetLeft, lastOverall = -1;
+    DateTime shownAt, targetAt;
 
-    double smoothLeft = -1;
+    double lastEtaLog = -100, workStart = -1, workStartDone;   // -100: the first guess shown is logged at once
+    double fileEstimate = -1;                         // seconds for the current file, from the speed test (-1 = none)
+    DateTime fileStarted = DateTime.Now;
+
 
     void Finish(List<string> done, List<(string name, string why)> failed, bool cancelled)
     {

@@ -65,6 +65,13 @@ static class Program
             return setupApp.Run(new SetupWindow());
         }
 
+        // --preview-setup: the first-run setup screens, without downloading or changing anything (to look at them)
+        if (args.Contains("--preview-setup"))
+        {
+            var previewApp = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
+            return previewApp.Run(new SetupWindow(firstRun: true, preview: true));
+        }
+
         // AI commands: --setup-ai, --remove-ai, --ai on|off
         if (args.Contains("--remove-ai"))
         {
@@ -98,6 +105,18 @@ static class Program
         }
 
         // --ai-model gemma|qwen : choose which installed model to use
+        // --ai-folder <folder|default>: use (or move the AI files to) another folder, like Advanced settings > Change…
+        // (no window: the result goes to last_run.log; used for tests and support)
+        int folderFlag = Array.IndexOf(args, "--ai-folder");
+        if (folderFlag >= 0 && folderFlag + 1 < args.Length)
+        {
+            string target = args[folderFlag + 1].Equals("default", StringComparison.OrdinalIgnoreCase) ? Ai.DefaultModelDir : args[folderFlag + 1];
+            Log.Reset();
+            try { Log.Write("ai-folder: " + Ai.UseFolderAsync(target, null, CancellationToken.None).GetAwaiter().GetResult() + " Now using: " + Ai.ModelDir); }
+            catch (Exception e) { Log.Write("ai-folder failed: " + e.Message); return 1; }
+            return 0;
+        }
+
         int modelFlag = Array.IndexOf(args, "--ai-model");
         if (modelFlag >= 0 && modelFlag + 1 < args.Length)
         {

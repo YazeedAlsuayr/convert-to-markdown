@@ -228,6 +228,19 @@ static class PcCheck
         return (fast, fast + NoteGroups * s.NoteSec);
     }
 
+    /// <summary>
+    /// Seconds for the AI to read one real picture of this size (in pixels, before the app shrinks it to
+    /// <paramref name="maxSide"/>): the test picture's time × how much bigger it is. The AI's work grows with the
+    /// picture's area (it reads it in small squares); the test picture is 900 × 540.
+    /// </summary>
+    public static double PictureSeconds(Speed s, double widthPx, double heightPx, bool describe, int maxSide = 1600)
+    {
+        double scale = Math.Min(1.0, maxSide / Math.Max(1, Math.Max(widthPx, heightPx)));
+        double area = widthPx * scale * heightPx * scale;
+        double factor = Math.Clamp(area / (900.0 * 540.0), 0.35, 5);
+        return (describe ? s.PictureDescribeSec : s.PictureSec) * factor;
+    }
+
     /// <summary>More accurate is recommended when it isn't much slower: on a graphics card, and at most
     /// 60% longer or under 2 minutes for the typical file.</summary>
     public static bool RecommendAccurate(Speed s, bool describe)
@@ -340,7 +353,15 @@ partial class SettingsWindow
         pcInfo ??= PcCheck.Look();
         var i = pcInfo;
         string gpu = i.Gpu.Length == 0 ? "no graphics card found" : i.GpuGb >= 0.5 ? $"{i.Gpu} ({i.GpuGb:0} GB)" : i.Gpu;
-        return new TextBlock { Text = $"This PC: {gpu} · {i.RamGb:0} GB memory · {i.FreeGb:0} GB free", FontSize = 12, Foreground = Sub,
+        // free space on the drive of the AI files (the drive that matters for them), with its letter
+        string free = "";
+        try
+        {
+            string drive = Path.GetPathRoot(Path.GetFullPath(Ai.ModelDir));
+            free = $" · {new DriveInfo(drive).AvailableFreeSpace / 1073741824.0:0} GB free on {drive.TrimEnd('\\')}";
+        }
+        catch { }
+        return new TextBlock { Text = $"This PC: {gpu} · {i.RamGb:0} GB memory{free}", FontSize = 12, Foreground = Sub,
                                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     }
 
@@ -359,7 +380,7 @@ partial class SettingsWindow
         }
         if (testing)
         {
-            speedPanel.Children.Add(Para("Testing how fast the AI is on this PC (about 30-90 seconds)…"));
+            speedPanel.Children.Add(Para("Testing how fast the AI is on this PC (about 30-90 seconds with a graphics card, a few minutes without)…"));
             testStatus = Para("Starting…");
             speedPanel.Children.Add(testStatus);
             speedPanel.Children.Add(LineWithButton("", "Cancel", () => testCts?.Cancel()));
@@ -378,14 +399,16 @@ partial class SettingsWindow
         var (fast, acc) = PcCheck.Estimate(s, describe);
         var (otherFast, otherAcc) = PcCheck.Estimate(s, !describe);
         bool recAcc = PcCheck.RecommendAccurate(s, describe);
-        speedPanel.Children.Add(Choice("Faster", $"About {PcCheck.Time(fast)}*. Handwriting is read by the quick built-in reader.",
+        speedPanel.Children.Add(Choice("Faster", WithTimes(("About ", false), (PcCheck.Time(fast) + "*", true), (". Handwriting is read by the quick built-in reader.", false)),
             !recAcc, () => !Settings.HandwritingAi, () => { Settings.HandwritingAi = false; Settings.PcSetupDone = true; ShowSettingsPage(); }));
-        speedPanel.Children.Add(Choice("More accurate", $"About {PcCheck.Time(acc)}*. Handwriting is read by the AI.",
+        speedPanel.Children.Add(Choice("More accurate", WithTimes(("About ", false), (PcCheck.Time(acc) + "*", true), (". Handwriting is read by the AI.", false)),
             recAcc, () => Settings.HandwritingAi, () => { Settings.HandwritingAi = true; Settings.PcSetupDone = true; ShowSettingsPage(); }));
-        string other = $"Faster about {PcCheck.Time(otherFast)}, More accurate about {PcCheck.Time(otherAcc)}.";
-        speedPanel.Children.Add(Para($"*For a typical {PcCheck.Pages}-page PDF with {PcCheck.Pictures} pictures and some handwriting" +
-            (describe ? ", including \"Describe layout and pictures\" (on). Without it: " + other
-                      : ". With \"Describe layout and pictures\" on: " + other)));
+        var note = WithTimes(($"*For a typical {PcCheck.Pages}-page PDF with {PcCheck.Pictures} pictures and some handwriting" +
+                              (describe ? ", including \"Describe layout and pictures\" (on). Without it: Faster about "
+                                        : ". With \"Describe layout and pictures\" on: Faster about "), false),
+                             (PcCheck.Time(otherFast), true), (", More accurate about ", false), (PcCheck.Time(otherAcc), true), (".", false));
+        note.Margin = new Thickness(0, 6, 0, 0);
+        speedPanel.Children.Add(note);
         if (s.Device != "graphics card")
             speedPanel.Children.Add(Para("The AI runs on the processor on this PC (the graphics card couldn't be used), so pictures are slow.", true));
         if (!s.Readable)
@@ -397,7 +420,16 @@ partial class SettingsWindow
     }
 
     /// <summary>A round choice (only one can be on), with "Recommended for this PC" next to the title when it is.</summary>
-    UIElement Choice(string title, string explanation, bool recommended, Func<bool> isOn, Action pick)
+    /// <summary>Grey text where the time estimates are in the accent blue (the same blue for every time).</summary>
+    TextBlock WithTimes(params (string text, bool time)[] parts)
+    {
+        var t = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+        foreach (var (text, time) in parts)
+            t.Inlines.Add(time ? new System.Windows.Documents.Run(text) { Foreground = Accent } : new System.Windows.Documents.Run(text));
+        return t;
+    }
+
+    UIElement Choice(string title, TextBlock explanation, bool recommended, Func<bool> isOn, Action pick)
     {
         bool on = isOn();
         var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = AccentFg, Visibility = on ? Visibility.Visible : Visibility.Hidden,
@@ -410,7 +442,7 @@ partial class SettingsWindow
         if (recommended) head.Inlines.Add(new System.Windows.Documents.Run("   Recommended for this PC") { Foreground = Accent, FontSize = 12, FontWeight = FontWeights.SemiBold });
         var texts = new StackPanel();
         texts.Children.Add(head);
-        texts.Children.Add(new TextBlock { Text = explanation, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        texts.Children.Add(explanation);
         var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 6, 0, 6), Cursor = Cursors.Hand };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

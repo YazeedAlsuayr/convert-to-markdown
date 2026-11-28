@@ -32,10 +32,16 @@ class SetupWindow : Window
     CancellationTokenSource cts;
     bool installing;
     readonly bool firstRun;
+    readonly bool preview;                  // --preview-setup: shows the screens, downloads and changes nothing
+    string aiFolder = Ai.ModelDir;          // where the AI model files will be used from (chosen with Change…)
+    PcCheck.Info pc;
 
-    public SetupWindow(bool firstRun = false)
+    bool HasModelHere(Ai.Model m) => m != null && Ai.HasModelIn(aiFolder, m);
+
+    public SetupWindow(bool firstRun = false, bool preview = false)
     {
         this.firstRun = firstRun;
+        this.preview = preview;
         MakeBrushes();
         Title = firstRun ? "Welcome to Convert to Markdown" : "Convert to Markdown Setup";
         Width = 500;
@@ -105,27 +111,75 @@ class SetupWindow : Window
                                     "It runs on your graphics card, offline, and is downloaded once. You can change this later in Settings."));
         page.Children.Add(ModelCard("qwen", "Qwen3-VL 4B", new[] { ("Recommended", Accent), ("Faster", Green) },
             "About 3 GB. Best at copying text exactly, including Arabic and screenshots."));
+        // Gemma 4 needs a bigger graphics card: say so when this PC's card is too small (it would run on the processor)
+        pc ??= PcCheck.Look();
+        string gemmaNote = pc.GpuGb > 0.5 && pc.GpuGb < 6
+            ? $" Your graphics card has {pc.GpuGb:0} GB: Gemma 4 needs 6 GB or more, so it would be slow on this PC."
+            : "";
         page.Children.Add(ModelCard("gemma", "Gemma 4", new[] { ("Slower", Orange) },
-            "About 5.2 GB. Writes longer descriptions; good at spotting ticked or circled answers."));
+            "About 5.2 GB. Writes longer descriptions; good at spotting ticked or circled answers." + gemmaNote));
         page.Children.Add(ModelCard("none", "No AI", new[] { ("Fastest", Green) },
             "Nothing to download. A quick built-in reader reads the text in pictures and handwriting (less accurate). Typed text works the same."));
         if (model != "none")
+        {
             page.Children.Add(Tick("Describe layout and pictures",
-                "Adds a Description section to each page: how it is laid out and what each picture shows. About twice as slow.",
-                () => describe, v => describe = v));
+                "Adds a Description section to each page: how it is laid out and what each picture shows.",
+                () => describe, v => describe = v, "About twice as slow."));
+            page.Children.Add(FolderRow());
+        }
         if (firstRun)
         {
             var m = Ai.Find(model);
             footNote.Text = m == null ? "Step 2 of 2 · nothing to download"
-                          : Ai.HasModel(m) ? "Step 2 of 2 · already downloaded"
+                          : HasModelHere(m) ? "Step 2 of 2 · already downloaded"
                           : $"Step 2 of 2 · download {m.Size.Replace("about ", "")}";
-            Buttons(("Back", ShowWelcome, false), (m != null && !Ai.HasModel(m) ? "Download" : "Start", () => _ = InstallAsync(), true));
+            Buttons(("Back", ShowWelcome, false), (m != null && !HasModelHere(m) ? "Download" : "Start", () => _ = InstallAsync(), true));
         }
         else
         {
             footNote.Text = "Step 2 of 3";
             Buttons(("Back", ShowWelcome, false), ("Next", ShowPlaces, true));
         }
+    }
+
+    /// <summary>"AI files will be saved in: folder · needs 3 GB · 27 GB free · Change…"</summary>
+    UIElement FolderRow()
+    {
+        var m = Ai.Find(model);
+        var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        long free = 0;
+        string drive = "";
+        try { drive = Path.GetPathRoot(Path.GetFullPath(aiFolder)); free = new DriveInfo(drive).AvailableFreeSpace; } catch { }
+        bool here = HasModelHere(m);
+        double needGb = m?.Id == "gemma" ? 5.2 : 3.0;
+        string freeText = $"{Ai.Gb(free)} free on {drive.TrimEnd('\\')}";
+        string info = here ? $"{m.Name} is already in this folder: nothing to download  ·  {freeText}"
+                           : $"Needs about {needGb:0.#} GB  ·  {freeText}";
+
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var texts = new StackPanel { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        texts.Children.Add(new TextBlock { Text = "AI files will be saved in:", FontSize = 13 });
+        texts.Children.Add(new TextBlock { Text = aiFolder, FontSize = 12, Foreground = Fg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        texts.Children.Add(new TextBlock { Text = info, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        row.Children.Add(texts);
+        var change = MakeButton("Change…", () =>
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for the AI files" };
+            if (Directory.Exists(aiFolder)) dlg.InitialDirectory = aiFolder;
+            if (dlg.ShowDialog(this) == true) { aiFolder = dlg.FolderName; ShowModel(); }
+        }, false);
+        change.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(change, 1);
+        row.Children.Add(change);
+        panel.Children.Add(row);
+        if (!here && free > 0 && free < (long)((needGb + 0.5) * 1e9))
+            panel.Children.Add(Paragraph($"Not enough free space on {drive.TrimEnd('\\')}. Free some space, or choose another folder.", true));
+        else if (!string.Equals(Path.GetFullPath(aiFolder).TrimEnd('\\'), Path.GetFullPath(Ai.DefaultModelDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            panel.Children.Add(new TextBlock { Text = "Files in a folder you choose stay on your PC if you uninstall the app.", FontSize = 12, Foreground = Sub,
+                                               TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        return panel;
     }
 
     void ShowPlaces()
@@ -144,13 +198,27 @@ class SetupWindow : Window
             "Opens Settings, where you can also convert files and change the AI.", () => startMenu, v => startMenu = v));
         var m = Ai.Find(model);
         footNote.Text = m == null ? "Nothing to download"
-                      : Ai.HasModel(m) ? $"{m.Name} is already downloaded"
+                      : HasModelHere(m) ? $"{m.Name} is already downloaded"
                       : $"Will download {m.Name} ({m.Size})";
         Buttons(("Back", ShowModel, false), (Installer.IsInstalled ? "Update" : "Install", () => _ = InstallAsync(), true));
     }
 
     async Task InstallAsync()
     {
+        if (preview)
+        {
+            // preview: show what would happen, change and download nothing
+            Clear();
+            page.Children.Add(Heading("Preview only"));
+            var pm = Ai.Find(model);
+            page.Children.Add(Paragraph(pm == null ? "Here the app would save your choice: no AI."
+                : HasModelHere(pm) ? $"Here the app would use {pm.Name} from {aiFolder} (already there, nothing to download)."
+                : $"Here the app would download {pm.Name} ({pm.Size}) into {aiFolder}, check it, then test this PC's speed."));
+            page.Children.Add(Paragraph("Nothing was downloaded and no setting was changed.", true));
+            footNote.Text = "";
+            Buttons(("Back", ShowModel, false), ("Close", Close, true));
+            return;
+        }
         Clear();
         installing = true;
         cts = new CancellationTokenSource();
@@ -185,6 +253,12 @@ class SetupWindow : Window
                 step.Text = "Adding Convert to Markdown to the right-click menu";
                 string menuProblem = await Task.Run(() => MenuPackage.Install());
                 if (menuProblem != null) problem = menuProblem;
+            }
+            // the AI files folder chosen on the previous page (files already there are used where they are)
+            if (model != "none" && !string.Equals(Path.GetFullPath(aiFolder).TrimEnd('\\'), Path.GetFullPath(Ai.ModelDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                step.Text = "Preparing the AI files folder";
+                await Task.Run(() => Ai.UseFolderAsync(aiFolder, new Progress<double>(f => Dispatcher.BeginInvoke(() => detail.Text = $"Moving the AI files  ·  {f:P0}")), cts.Token));
             }
             Settings.UseAi = model != "none";
             Settings.Describe = model != "none" && describe;
@@ -258,6 +332,7 @@ class SetupWindow : Window
     /// <summary>Store version: "Skip" keeps the defaults (no AI download yet; Windows OCR for pictures).</summary>
     void SkipWelcome()
     {
+        if (preview) { Close(); return; }                // preview: change nothing
         Settings.UseAi = false;
         Settings.Describe = false;
         Close();
@@ -292,7 +367,7 @@ class SetupWindow : Window
     {
         bool selected = model == id;
         var m = Ai.Find(id);
-        if (m != null && Ai.HasModel(m)) text = "Already downloaded. " + text;
+        if (HasModelHere(m)) text = "Already downloaded. " + text;
 
         var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = AccentFg, Visibility = selected ? Visibility.Visible : Visibility.Hidden };
         var ring = new Grid { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
@@ -331,7 +406,7 @@ class SetupWindow : Window
         return card;
     }
 
-    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set)
+    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null)
     {
         var glyph = new TextBlock { Text = "", FontFamily = Icons, FontSize = 12, Foreground = AccentFg, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var box = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = glyph, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
@@ -345,7 +420,14 @@ class SetupWindow : Window
         Show();
         var texts = new StackPanel();
         texts.Children.Add(new TextBlock { Text = text, FontSize = 13 });
-        texts.Children.Add(new TextBlock { Text = explanation, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        var expl = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+        expl.Inlines.Add(new System.Windows.Documents.Run(explanation));
+        if (costWarning != null)                       // the time cost, in red so it's easy to spot
+            expl.Inlines.Add(new System.Windows.Documents.Run(" " + costWarning)
+            {
+                Foreground = new SolidColorBrush(dark ? Color.FromRgb(0xFF, 0x99, 0xA4) : Color.FromRgb(0xC4, 0x2B, 0x1C))
+            });
+        texts.Children.Add(expl);
         var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 8, 0, 4), Cursor = Cursors.Hand };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

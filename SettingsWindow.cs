@@ -87,12 +87,17 @@ partial class SettingsWindow : Window
         body.Children.Add(new TextBlock { Text = "Settings", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
         Detach(speedPanel);                            // kept between rebuilds of this page: take it off the old one
         body.Children.Add(speedPanel);
+        // the same tick as in the installation; ticking it changes the times above straight away
+        if (Ai.Enabled)
+            body.Children.Add(Tick("Describe layout and pictures",
+                "Adds a Description section to each page: how it is laid out and what each picture shows.",
+                () => Settings.Describe, v => { Settings.Describe = v; RefreshSpeed(); }, "About twice as slow."));
 
         // everything else is in its own window
         var advancedRow = new Grid { Margin = new Thickness(0, 12, 0, 0) };
         advancedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         advancedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        advancedRow.Children.Add(new TextBlock { Text = "Describe layout, AI on/off, AI model and more.", FontSize = 12, Foreground = Sub,
+        advancedRow.Children.Add(new TextBlock { Text = "AI on/off, handwriting, AI model, AI files folder.", FontSize = 12, Foreground = Sub,
                                                  TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         var advancedButton = MakeButton("Advanced settings…", OpenAdvanced, false);
         advancedButton.Margin = new Thickness(0);
@@ -121,22 +126,94 @@ partial class SettingsWindow : Window
     {
         var body = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
         body.Children.Add(new TextBlock { Text = "Advanced settings", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
-        body.Children.Add(Tick("Describe layout and pictures",
-            "Adds a Description section to each page: how it is laid out and what each picture shows. Slower (the Settings page shows how much).",
-            () => Settings.Describe, v => Settings.Describe = v));
         body.Children.Add(Tick("Use the built-in AI",
             "Reads the text in pictures and screenshots. When off, a quick built-in reader does it (faster, less accurate).",
             () => Settings.UseAi, v => { Settings.UseAi = v; Refresh(); }));
-        body.Children.Add(Tick("Accurate handwriting reading (slower)",
+        body.Children.Add(Tick("Accurate handwriting reading",
             "Reads pen notes in PDFs with the AI (this is what \"More accurate\" turns on). When off, a quick built-in reader is used. Files without handwriting are not affected.",
-            () => Settings.HandwritingAi, v => Settings.HandwritingAi = v));
+            () => Settings.HandwritingAi, v => Settings.HandwritingAi = v,
+            "Slower on files with handwriting."));
         aiStatus.Foreground = Sub;
         Detach(aiStatus);
         Detach(modelList);
         body.Children.Add(aiStatus);
         body.Children.Add(modelList);
+        body.Children.Add(AiFolderSection());
         body.Children.Add(PcInfoLine());
         return Frame(body, "Changes are saved automatically");
+    }
+
+    string folderNote;                                // what the last folder change did, shown under the AI files row
+    bool movingFiles;
+
+    /// <summary>"AI files: folder · size · Change…": where the AI model files are used from (in place, never copied).</summary>
+    UIElement AiFolderSection()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = "AI files", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) });
+        long bytes = Ai.ModelBytes;
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new TextBlock { Text = Ai.ModelDir + (bytes > 0 ? "  ·  " + Ai.Gb(bytes) : ""), FontSize = 12, Foreground = Fg,
+                                         TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var change = MakeButton("Change…", () => _ = ChangeAiFolderAsync(), false);
+        change.Margin = new Thickness(0);
+        change.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(change, 1);
+        row.Children.Add(change);
+        panel.Children.Add(row);
+
+        var sub = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Settings.AiFolder) && !Directory.Exists(Settings.AiFolder))
+            sub.Add("This folder can't be found (a drive unplugged?). Plug it back in, or choose the folder again.");
+        else if (Ai.ModelOutsideApp)
+            sub.Add("If you uninstall Convert to Markdown, these AI files are NOT deleted: they stay in this folder. " +
+                    "To remove them, use Delete above before uninstalling.");
+        else
+            sub.Add("If you uninstall Convert to Markdown, these AI files are deleted with it. " +
+                    "To keep them, move them to another folder with Change….");
+        if (folderNote != null) sub.Add(folderNote);
+        foreach (var s in sub)
+            panel.Children.Add(new TextBlock { Text = s, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        if (!string.IsNullOrWhiteSpace(Settings.AiFolder))
+        {
+            var back = new TextBlock { Text = "Use the app's own folder again", FontSize = 12, Foreground = Accent, Cursor = Cursors.Hand, Margin = new Thickness(0, 4, 0, 0) };
+            back.MouseLeftButtonUp += (_, _) => _ = UseAiFolderAsync(Ai.DefaultModelDir);
+            panel.Children.Add(back);
+        }
+        return panel;
+    }
+
+    async Task ChangeAiFolderAsync()
+    {
+        if (movingFiles) return;
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for the AI files" };
+        if (Directory.Exists(Ai.ModelDir)) dlg.InitialDirectory = Ai.ModelDir;
+        if (dlg.ShowDialog(this) != true) return;
+        await UseAiFolderAsync(dlg.FolderName);
+    }
+
+    /// <summary>Uses (or moves the AI files to) another folder, showing the progress in the note under the row.</summary>
+    async Task UseAiFolderAsync(string folder)
+    {
+        if (movingFiles) return;
+        movingFiles = true;
+        folderNote = "Checking the folder…";
+        ShowAdvancedPage();
+        int shown = -1;                                // redraw only when the whole percent changes
+        var progress = new Progress<double>(f =>
+        {
+            int pct = (int)(f * 100);
+            if (pct == shown) return;
+            shown = pct;
+            folderNote = $"Moving the AI files…  {pct}%";
+            Dispatcher.BeginInvoke(ShowAdvancedPage);
+        });
+        try { folderNote = await Task.Run(() => Ai.UseFolderAsync(folder, progress, CancellationToken.None)); }
+        catch (Exception e) { Log.Write("AI folder: " + e); folderNote = e is FriendlyException ? e.Message : "The AI files couldn't be moved there: " + e.Message; }
+        finally { movingFiles = false; }
+        ShowAdvancedPage();
     }
 
     /// <summary>The window around a page: title bar with close button, the page, a line, a note and the buttons.</summary>
@@ -175,7 +252,7 @@ partial class SettingsWindow : Window
     static void Detach(UIElement e) => (VisualTreeHelper.GetParent(e) as Panel ?? LogicalTreeHelper.GetParent(e) as Panel)?.Children.Remove(e);
 
     /// <summary>A Windows 11 style tick with a title and a grey explanation under it.</summary>
-    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set)
+    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null)
     {
         var glyph = new TextBlock
         {
@@ -194,7 +271,14 @@ partial class SettingsWindow : Window
 
         var texts = new StackPanel();
         texts.Children.Add(new TextBlock { Text = text, FontSize = 13 });
-        texts.Children.Add(new TextBlock { Text = explanation, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        var expl = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+        expl.Inlines.Add(new System.Windows.Documents.Run(explanation));
+        if (costWarning != null)                       // the time cost, in red so it's easy to spot
+            expl.Inlines.Add(new System.Windows.Documents.Run(" " + costWarning)
+            {
+                Foreground = new SolidColorBrush(dark ? Color.FromRgb(0xFF, 0x99, 0xA4) : Color.FromRgb(0xC4, 0x2B, 0x1C))
+            });
+        texts.Children.Add(expl);
         var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 6, 0, 6), Cursor = Cursors.Hand };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

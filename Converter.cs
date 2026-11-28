@@ -21,7 +21,8 @@ using WinPdfPage = Windows.Data.Pdf.PdfPage;
 
 namespace ConvertToMarkdown;
 
-readonly record struct Step(string Detail, double Frac);
+/// <param name="Estimate">seconds the whole file should take, from this PC's speed test (sent once, at the start; -1 = none)</param>
+readonly record struct Step(string Detail, double Frac, double Estimate = -1);
 
 /// <summary>A problem with the file itself, with a message written for the user (shown as it is).</summary>
 sealed class FriendlyException : Exception
@@ -69,9 +70,13 @@ static class Converter
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new FriendlyException(Explain(e), e); }
 
         string body;
+        Ai.SwitchedToProcessor = false;
         if (ext == ".pdf") body = await PdfAsync(path, progress, ct);
         else if (ImageTypes.Contains(ext)) body = await ImageAsync(path, progress, ct);
         else body = await OfficeConverter.ConvertAsync(path, progress, ct);
+        if (Ai.SwitchedToProcessor)
+            body = body.TrimEnd() + "\n\n> Note: the graphics card stopped working during this file, so the AI switched to the processor " +
+                   "for the rest of it (slower). Everything was still read by the AI.\n";
 
         string output = TargetPath(path);
         try
@@ -173,13 +178,17 @@ static class Converter
         // means questions to the AI (a page with 3 pictures takes far longer than a page of text)
         var work = new double[n + 1];
         bool aiWork = Ai.Enabled;
+        // the first "time left": the same counts × this PC's speed-test times (shown at once, then corrected live)
+        var speed = aiWork ? PcCheck.Load(Settings.PcTest) : null;
+        double estimate = speed == null ? -1 : 4;                          // starting the AI
         for (int i = 1; i <= n; i++)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
                 var pg = doc.GetPage(i); heights[i] = pg.Height; allLines[i] = TextLayer.Build(pg);
-                int pictures = PictureRects(pg, skipBanners: true).Count;
+                var pictureRects = PictureRects(pg, skipBanners: true);
+                int pictures = pictureRects.Count;
                 int ink = 0;
                 try { ink = pg.ExperimentalAccess.GetAnnotations().Count(a => a.Type == UglyToad.PdfPig.Annotations.AnnotationType.Ink); } catch { }
                 work[i] = 0.3 + (aiWork ? 5 * Math.Max(pictures, allLines[i].Count == 0 && pictures == 0 ? 0 : pictures)
@@ -187,6 +196,20 @@ static class Converter
                                         + (Settings.Describe ? 4 : 0)
                                         + (allLines[i].Count == 0 && pg.NumberOfImages > 0 ? 6 : 0)   // a scanned page
                                       : 0.3 * pictures + 0.2 * Math.Min(ink, 60));
+                if (speed != null)
+                {
+                    bool scanned = allLines[i].Count == 0 && pg.NumberOfImages > 0;
+                    // each picture by its size: rendered at 220 dpi (points × 220 / 72), as the AI gets it
+                    double pageSeconds = 0.3 + pictureRects.Sum(r => PcCheck.PictureSeconds(speed, r.W * 220 / 72, r.H * 220 / 72,
+                                                                                   Settings.Describe, Settings.Describe ? 1280 : 1600))
+                              + (Settings.Describe ? speed.LayoutSec : 0)
+                              + (ink > 0 ? (Settings.HandwritingAi ? speed.NoteSec + 0.5 : 0.3) : 0)   // ~1 handwriting question per page with ink (some have only highlighter)
+                              + (scanned && pictures == 0 ? 1.5 * speed.PictureSec : 0);                      // a scanned page: one big picture
+                    estimate += pageSeconds;
+                    // progress counted in the same expected seconds, so "half done" means "half the time gone"
+                    // and the time left counts down evenly
+                    work[i] = pageSeconds;
+                }
             }
             catch (Exception e) { allLines[i] ??= new List<TextLine>(); work[i] = 1; Log.Write($"page {i} text: {e.Message}"); }
         }
@@ -195,6 +218,11 @@ static class Converter
         double totalWork = Math.Max(workBefore[n + 1], 0.001);
         // part of the whole file done: page i, "part" (0..1) of the way through that page
         double Done(int i, double part) => (workBefore[i] + Math.Clamp(part, 0, 1) * work[i]) / totalWork;
+        if (estimate > 0)
+        {
+            Log.Write($"time estimate from the speed test: {estimate:0} s");
+            progress.Report(new Step("Reading the text", 0, estimate));
+        }
         var repeated = RepeatedEdges(allLines, heights, n, out string headerText, out string footerText);
         var vocab = new Vocabulary(allLines.Skip(1).SelectMany(ls => ls.Select(l => l.Text)));
 
@@ -278,7 +306,7 @@ static class Converter
                     for (int k = 0; k < pics.Count; k++)
                     {
                         ct.ThrowIfCancellationRequested();
-                        progress.Report(new Step($"{here}  ·  reading picture {k + 1} of {pics.Count}", Done(i, (0.3 + 5.0 * k) / Math.Max(work[i], 0.001))));
+                        progress.Report(new Step($"{here}  ·  reading picture {k + 1} of {pics.Count}", Done(i, (double)k / (pics.Count + 1))));
                         string answer = await AiRegionAsync(winPage, page, pics[k], describe ? Ai.PicturePrompt : Ai.PictureTextPrompt, 220, 900, ct);
                         string text;
                         if (answer != null)
@@ -307,7 +335,7 @@ static class Converter
             {
                 var (writing, lineMarks) = SplitMarks(pens);
                 var notesOnPage = Cluster(writing);
-                progress.Report(new Step($"{here}  ·  reading handwriting", Done(i, 1 - 3.0 / Math.Max(work[i], 3))));
+                progress.Report(new Step($"{here}  ·  reading handwriting", Done(i, 0.6)));
                 var read = await ReadHandwritingAsync(notesOnPage, vocab, ct);
                 md.Append("\n### Handwriting (pen) - verify\n");
                 bool wroteNote = false;
@@ -1188,6 +1216,11 @@ static class Converter
             throw new FriendlyException("This picture is damaged or not a real picture file.", e);
         }
         WarmUpAi(ct);
+        var speed = Ai.Enabled ? PcCheck.Load(Settings.PcTest) : null;
+        if (speed != null)          // the whole picture by its size, plus the description when on
+            progress.Report(new Step("Reading the text in the picture", 0.2,
+                4 + PcCheck.PictureSeconds(speed, decoder.PixelWidth, decoder.PixelHeight, false)
+                  + (Settings.Describe ? PcCheck.PictureSeconds(speed, decoder.PixelWidth, decoder.PixelHeight, true, 1280) : 0)));
         double max = OcrEngine.MaxImageDimension;
         double s = Math.Min(1.0, max / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var transform = new BitmapTransform

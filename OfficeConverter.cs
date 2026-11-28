@@ -89,6 +89,37 @@ sealed class OfficeConverter : IDisposable
         progress.Report(new Step("Opening the file", 0));
         // the file opened fine: start the AI now if it has pictures (a file without pictures doesn't need it)
         if (c.zip.Entries.Any(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase))) Converter.WarmUpAi(ct);
+        // the first "time left": the pictures the AI will read × this PC's speed-test time (tiny icons and drawings
+        // in formats the AI doesn't get are left out)
+        var speed = Ai.Enabled ? PcCheck.Load(Settings.PcTest) : null;
+        if (speed != null)
+        {
+            var media = c.zip.Entries.Where(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase) && e.Length > 3000
+                                                 && Path.GetExtension(e.Name).ToLowerInvariant() is not (".emf" or ".wmf" or ".svg")).ToList();
+            int pictures = media.Count;
+            if (pictures > 0)
+            {
+                // each picture by its size (read from its header; the AI gets it at most 1280 pixels wide)
+                double estimate = 4 + 1;
+                foreach (var e in media.Take(60))
+                {
+                    double w = 900, h = 540;                  // unknown size: count it like the test picture
+                    try
+                    {
+                        using var ms = new MemoryStream();
+                        using (var s = e.Open()) s.CopyTo(ms);
+                        ms.Position = 0;
+                        var dec = await BitmapDecoder.CreateAsync(ms.AsRandomAccessStream());
+                        w = dec.PixelWidth; h = dec.PixelHeight;
+                    }
+                    catch { }
+                    estimate += w < 40 || h < 25 ? 0 : PcCheck.PictureSeconds(speed, w, h, Settings.Describe, 1280);
+                }
+                estimate += Math.Max(0, pictures - 60) * speed.PictureSec;
+                Log.Write($"time estimate from the speed test: {estimate:0} s ({pictures} pictures)");
+                progress.Report(new Step("Opening the file", 0, estimate));
+            }
+        }
         string body;
         try
         {

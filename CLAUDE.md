@@ -11,9 +11,9 @@ preferences, local paths and private test files; it is not on GitHub).
 - **Stage 3 (Excel)** is committed and pushed on `dev` (commit `3088263`).
 - **Stage 4 (Word and PowerPoint)** is committed and pushed on `dev`.
 - **Stage 5 (speed)** is committed and pushed on `dev`.
-- **Stage 6 (error messages)** and **stage 7 part A (Speed settings + PC speed test)** are committed and pushed on `dev`.
-  Next: stage 7 part B (automatic step-down when the graphics card fails; where the AI files live; test on a PC
-  without a usable graphics card).
+- **Stage 6 (error messages)** and **stage 7 (Speed settings, PC speed test, AI files folder, graphics card step-down, instant time left)** are committed and pushed on `dev`.
+  Next: stage 8 (compare AI models: Qwen3.5 4B vs Qwen3-VL 4B vs Gemma 4), then stage 9.
+
 - **Also committed on `dev`:** handwriting fix (no lost notes vs `main`), honest "time left", window closes 1 s
   after success. **Owner decided (27 Nov): keep everything on `dev` until ALL stages (6-9) are done, then merge to `main`.**
 - **Next after that:** decide with the owner about merging `dev` → `main`, then stage 6.
@@ -92,8 +92,9 @@ PublisherName `Yazeed Alsuayr`). Raise `Version` for every upload (last number s
 - Dev/Setup build (what `Test.cmd` runs): `%LOCALAPPDATA%\ConvertToMarkdown\`
   → log: `C:\Users\iHero\AppData\Local\ConvertToMarkdown\last_run.log` (reset at every app start).
 - Store build: `%LOCALAPPDATA%\Packages\YazeedAlsuayr.ConverttoMarkdown_75xwfy8d804g8\LocalState\`
-- The Store version reuses models already at `%LOCALAPPDATA%\ConvertToMarkdown\ai\model` (copies them on
-  setup) — the owner wants that folder kept as a backup for fast reinstall.
+- The Store version (2.1 code) uses models already at `%LOCALAPPDATA%\ConvertToMarkdown\ai\model` IN PLACE (2.0
+  copied them). The owner's backup/test AI is back in that folder (it was on F: for a test, moved back 28 Nov;
+  fingerprints verified). An empty `F:\Convert to Markdown AI` folder may be left (the owner can delete it).
 
 **Test kit and results:** `Tests/` in this repo (section 8). Private real-world files: see `CLAUDE.local.md`.
 
@@ -255,7 +256,7 @@ picture decoder fails = damaged picture; saving the .md fails = read-only folder
 Office headers, not real Office files; H is locked by PowerShell during the test; readonly-folder gets an icacls
 write-deny during the test). All 9 give the right message; Z still converts; AI not started for A–H. Messages are short (one sentence + fix). Old .doc/.ppt/.xls added to the menu lists (Store and Package manifests, `Installer.Types`, file picker) so the message is reachable; tested with J/K/L.
 
-### Stage 7 — "Set up for your PC" ⏳ part A done (committed and pushed on `dev`, 28 Nov); part B todo
+### Stage 7 — "Set up for your PC" ✅ done (parts A and B committed and pushed on `dev`, 28 Nov)
 Part A (`PcSetup.cs`, a page of the Settings window — `partial class SettingsWindow`, shared `Frame()`):
 `PcCheck.Look()` (graphics card + memory from the registry display-class keys, RAM via GlobalMemoryStatusEx, free
 disk); speed test `PcCheck.TestAsync` with samples drawn by the app (4 slide-like pictures, 1 report page, 3 "Ink Free"
@@ -278,7 +279,37 @@ link; the test runs by itself the first time (`StartTestIfNeeded`). Everything e
 Describe, Use the built-in AI, Accurate handwriting, AI model list, "This PC: …" line. "Test again" / "Test this PC" / "Cancel" are real
 buttons (`LineWithButton`; owner: a link was hard to spot). The window moves up when it grows. No separate PC page any
 more (`ShowPcPage` = Settings). Checked on screen: layout, Advanced, live times, Test again.
-Part B (todo): PC check + short speed test; recommended settings preselected with time estimates; Speed: Auto / Faster /
+Part B (done, tested, uncommitted): `Ai.ModelDir` = chosen folder (`Settings.AiFolder`) → app's own folder if it has a
+model → Store: the old Setup/test folder used IN PLACE (no copy any more) → app's own folder. `Ai.UseFolderAsync`: files
+already there = used there; else moved (same drive instant, other drive copied with progress then deleted; free-space
+check); nothing installed = downloads go there. Advanced settings: "AI files: folder · size · Change…" (+ "Use the
+app's own folder again", note that a chosen folder stays after uninstall). Setup model page: "AI files will be saved
+in: … · needs … · … free · Change…", Gemma note when the graphics card has < 6 GB; `--preview-setup` shows the setup
+screens without downloading or saving. Downloads: official size + SHA-256 from Hugging Face (X-Linked-Size /
+X-Linked-ETag on the redirect) checked after download (damaged → deleted, clear message); free-space check before.
+Graphics card: `Ai.UsableGraphicsCards()` (llama-server --list-devices) — none, or less free memory than the model
+needs → start on the processor directly (honest "processor"). Mid-file failure → `AskAsync` restarts the AI on the
+processor, asks again, stays there for the run; .md gets a note. `--ai-folder <folder|default>` (log only).
+Tests (28 Nov): normal files identical; Word with the card hidden (`GGML_VK_VISIBLE_DEVICES=-1`, one run only) →
+"processor", same text; engine killed after the first answer of the challenge PDF → switched, finished, note, text same
+(3 tiny character variants); move to another folder + convert + move back OK; PC test without a card → processor,
+picture 16.9 s, handwriting 5.7 s. Another drive tested later: C: → F: (NVMe), 2.95 GB in 3 s, SHA-256 identical, AI works
+from there. Not tested: a real damaged download. Time costs
+("About twice as slow", "Slower on files with handwriting") are red, not bold (`Tick(..., costWarning)`, Settings and setup); Describe IS on the setup screen again with
+the red note; every time estimate in Settings is in the accent blue (`WithTimes`); the Describe tick is on the MAIN Settings page (under Speed,
+with the red note; it updates the times), not in Advanced; free space always names the drive ("26 GB free on C:").
+Instant time left (owner's wish): `Step.Estimate` = seconds from the speed test, sent once at the start (PDF: per page 0.3 s
++ each picture by its size `PcCheck.PictureSeconds` (area vs the 900×540 test picture, rendered size, 0.35-5×) + layout
+with Describe + 1 handwriting question per page with ink + 4 s AI start; Office: media pictures > 3 KB by their pixel
+size; picture files by size). `MainWindow.Tick` shows it at once, then blends to the live speed as the file goes on
+(single file only; batches keep the old way). First guess vs real: renal 123/108 s, challenge PDF 54/50, IBS 29/32,
+Word 9/10, screenshot 5/7 (was "Calculating time left…" for 15+ s). The shown number counts down every second like a timer
+(whole seconds, "About 1 min 17 s left", no rounding to 5): between progress reports the guess is counted down with
+the clock; it follows a longer guess fast (12%/tick) and a shorter one gently (3%/tick). With a speed test, PDF
+progress is counted in expected seconds per page (`work[i] = pageSeconds`) so it counts down evenly. Trace (every 2 s in
+the log): challenge PDF within 1-6 s all the way; renal +13 s at start, within 1-5 s from the middle. Uninstall
+wording made explicit ("these AI files are deleted with it" / "are NOT deleted").
+Earlier list: PC check + short speed test; recommended settings preselected with time estimates; Speed: Auto / Faster /
 More accurate; automatic step-down if the GPU fails or runs out of memory; reopenable from Settings;
 choose where AI files live (default inside the app's data folder, or a shared folder the user picks).
 The owner wants the app to run on every PC, low-end to high-end: reliability first, then speed.
@@ -355,7 +386,8 @@ Also run the owner's real files listed in `CLAUDE.local.md` — they matter more
 - Open source, **MIT License**, his name kept in the copyright line.
 - Distribution: **Microsoft Store** (so no "Unknown publisher" warning). Setup.exe path will be retired.
 - Built-in AI via llama.cpp, no Ollama dependency. Default model Qwen3-VL 4B; Gemma 4 optional.
-- Uninstall deletes the AI (no pop-up asking). Keep backup models in `%LOCALAPPDATA%\ConvertToMarkdown\ai\model`.
+- Uninstall deletes the AI in the app's own folder (no pop-up asking). A folder the user chose stays (Windows can't
+  delete it). The owner's backup AI: `%LOCALAPPDATA%\ConvertToMarkdown\ai\model` (keep it).
 - One project folder: the GitHub clone.
 - No conversion of old `.doc/.ppt/.xls`; but they are in the right-click menu to show how to re-save them (stage 6).
 - App, README and Store text are general (all users, all subjects).

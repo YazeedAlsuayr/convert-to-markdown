@@ -33,13 +33,110 @@ static class Ai
     public static string ModelFile => Current.File;
     public static string VisionFile => Current.Vision;
     public static string ModelName => Current.Name;
-    public static bool HasModel(Model m) => File.Exists(Path.Combine(ModelDir, m.File)) && File.Exists(Path.Combine(ModelDir, m.Vision));
+    public static bool HasModel(Model m) => HasModelIn(ModelDir, m);
+    public static bool HasModelIn(string dir, Model m) => File.Exists(Path.Combine(dir, m.File)) && File.Exists(Path.Combine(dir, m.Vision));
+    static bool AnyModelIn(string dir) => Models.Any(m => HasModelIn(dir, m));
 
     public static string Dir => Path.Combine(Program.DataDir, "ai");
     public static string EngineDir => Path.Combine(Dir, "engine");
-    public static string ModelDir => Path.Combine(Dir, "model");
+    /// <summary>The app's own folder for the AI model (removed by Windows when the Store app is uninstalled).</summary>
+    public static string DefaultModelDir => Path.Combine(Dir, "model");
     /// <summary>Where the Setup (non-Store) version keeps its models.</summary>
     static string OldModelDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ConvertToMarkdown", "ai", "model");
+
+    /// <summary>
+    /// The folder the AI model files are used from, in place (never copied):
+    /// 1. a folder the user chose (Advanced settings or setup);
+    /// 2. the app's own folder, when it has a model;
+    /// 3. the Store version: the folder of the earlier Setup / test version, when it has a model (used where it is,
+    ///    so it isn't downloaded or copied again; uninstalling the Store app doesn't touch it);
+    /// 4. else the app's own folder (downloads go there).
+    /// </summary>
+    public static string ModelDir
+    {
+        get
+        {
+            string chosen = Settings.AiFolder;
+            if (!string.IsNullOrWhiteSpace(chosen)) return chosen;
+            if (AnyModelIn(DefaultModelDir)) return DefaultModelDir;
+            if (Program.IsStore && AnyModelIn(OldModelDir)) return OldModelDir;
+            return DefaultModelDir;
+        }
+    }
+
+    /// <summary>True when the model files are in a folder Windows won't remove on uninstall (chosen, or the old version's).</summary>
+    public static bool ModelOutsideApp => !SameFolder(ModelDir, DefaultModelDir);
+
+    static bool SameFolder(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Size on disk of the installed models in the current folder.</summary>
+    public static long ModelBytes => Models.Where(HasModel).Sum(m => new FileInfo(Path.Combine(ModelDir, m.File)).Length + new FileInfo(Path.Combine(ModelDir, m.Vision)).Length);
+
+    /// <summary>
+    /// Uses another folder for the AI model files. If the files are already there they are used where they are;
+    /// otherwise the installed ones are moved there (a move, not a copy); with nothing installed, later downloads go
+    /// there. Returns a short note for the window.
+    /// </summary>
+    public static async Task<string> UseFolderAsync(string target, IProgress<double> progress, CancellationToken ct)
+    {
+        target = Path.GetFullPath(target);
+        string from = ModelDir;
+        string save = SameFolder(target, DefaultModelDir) ? "" : target;
+        if (SameFolder(target, from)) return "The AI files are already in this folder.";
+        Directory.CreateDirectory(target);
+        if (AnyModelIn(target))
+        {
+            Settings.AiFolder = save;
+            return "Found the AI files in this folder: they are used from here.";
+        }
+        var files = Models.Where(m => HasModelIn(from, m)).SelectMany(m => new[] { m.File, m.Vision }).ToList();
+        if (files.Count == 0)
+        {
+            Settings.AiFolder = save;
+            return "AI downloads will be saved in this folder.";
+        }
+        long total = files.Sum(f => new FileInfo(Path.Combine(from, f)).Length);
+        bool sameDrive = string.Equals(Path.GetPathRoot(target), Path.GetPathRoot(from), StringComparison.OrdinalIgnoreCase);
+        if (!sameDrive)
+        {
+            long free = new DriveInfo(Path.GetPathRoot(target)).AvailableFreeSpace;
+            if (free < total + (200L << 20))
+                throw new FriendlyException($"Not enough free space there: the AI files need {Gb(total)}, and {Gb(free)} is free.");
+        }
+        Stop();                                                   // the AI engine may be using the files
+        long done = 0;
+        foreach (var f in files)
+        {
+            string src = Path.Combine(from, f), dest = Path.Combine(target, f);
+            long size = new FileInfo(src).Length;
+            if (sameDrive) File.Move(src, dest, true);            // instant on the same drive
+            else
+            {
+                string part = dest + ".part";
+                await using (var a = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, true))
+                await using (var b = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, true))
+                {
+                    var buf = new byte[1 << 20];
+                    int n;
+                    while ((n = await a.ReadAsync(buf, ct)) > 0)
+                    {
+                        await b.WriteAsync(buf.AsMemory(0, n), ct);
+                        done += n;
+                        progress?.Report((double)done / total);
+                    }
+                }
+                File.Move(part, dest, true);
+                File.Delete(src);
+                continue;
+            }
+            done += size;
+            progress?.Report((double)done / total);
+        }
+        Settings.AiFolder = save;
+        Log.Write($"AI files moved from {from} to {target}");
+        return $"Moved the AI files ({Gb(total)}) to this folder.";
+    }
 
     /// <summary>The Store version carries the engine inside its package (Store rules: no downloaded programs).</summary>
     static string PackagedEngineDir => Path.Combine(AppContext.BaseDirectory, "engine");
@@ -118,9 +215,49 @@ static class Ai
     static string WhyNot =>
         ServerExe == null ? "the AI is not set up yet - run \"Set up AI\" once"
         : !File.Exists(Path.Combine(ModelDir, ModelFile)) || !File.Exists(Path.Combine(ModelDir, VisionFile))
-            ? "the AI model files are missing - run \"Set up AI\" again (it continues where it stopped)"
+            ? (!string.IsNullOrWhiteSpace(Settings.AiFolder)
+                ? $"the AI files were not found in {Settings.AiFolder} - plug the drive back in, or choose the folder again in Advanced settings"
+                : "the AI model files are missing - run \"Set up AI\" again (it continues where it stopped)")
         : !Settings.UseAi ? "the AI is turned off (turn it on with --ai on)"
         : Status;
+
+    /// <summary>The graphics card stopped working during this run, so the AI moved to the processor for the rest of it.</summary>
+    static bool forceProcessor;
+    /// <summary>Set when the AI had to switch to the processor; the converter resets it for each file and notes it.</summary>
+    public static bool SwitchedToProcessor { get; set; }
+
+    /// <summary>
+    /// The graphics cards the AI engine itself can use, with their free memory (it can differ from what Windows lists:
+    /// an old or unsupported card is not usable). Empty when there is none.
+    /// </summary>
+    public static List<(string name, long freeMb)> UsableGraphicsCards()
+    {
+        var list = new List<(string, long)>();
+        if (ServerExe == null) return list;
+        try
+        {
+            var psi = new ProcessStartInfo(ServerExe, "--list-devices")
+            {
+                WorkingDirectory = Path.GetDirectoryName(ServerExe), UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            using var p = Process.Start(psi);
+            string text = p.StandardOutput.ReadToEnd() + "\n" + p.StandardError.ReadToEnd();
+            p.WaitForExit(15000);
+            // "  Vulkan0: NVIDIA GeForce GTX 1070 (8281 MiB, 7512 MiB free)"
+            foreach (Match m in Regex.Matches(text, @"^\s*(?:Vulkan|CUDA|Metal|SYCL)\d+:\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)", RegexOptions.Multiline))
+                list.Add((m.Groups[1].Value, long.Parse(m.Groups[3].Value)));
+        }
+        catch (Exception e) { Log.Write("list devices: " + e.Message); }
+        return list;
+    }
+
+    /// <summary>Graphics memory the current model needs: its files plus room for its working memory.</summary>
+    static long NeededMb()
+    {
+        try { return (new FileInfo(Path.Combine(ModelDir, ModelFile)).Length + new FileInfo(Path.Combine(ModelDir, VisionFile)).Length) / (1 << 20) + 1200; }
+        catch { return 4500; }
+    }
 
     /// <summary>Starts the AI if it is not running yet: on the graphics card, else on the processor.</summary>
     public static async Task<bool> EnsureRunningAsync(IProgress<Step> progress, CancellationToken ct)
@@ -131,7 +268,21 @@ static class Ai
         {
             if (server != null && !server.HasExited) return true;
             string why = "";
-            foreach (bool gpu in new[] { true, false })
+            // try the graphics card only when the engine can use one with enough free memory (else it would crash
+            // or quietly run on the processor while the app says "graphics card")
+            bool tryGpu = !forceProcessor;
+            if (tryGpu)
+            {
+                var cards = await Task.Run(UsableGraphicsCards, ct);
+                long need = NeededMb();
+                if (cards.Count == 0) { tryGpu = false; Log.Write("AI: no graphics card the AI engine can use - using the processor"); }
+                else if (cards.Max(c => c.freeMb) < need)
+                {
+                    tryGpu = false;
+                    Log.Write($"AI: the graphics card has {cards.Max(c => c.freeMb)} MB free, the model needs about {need} MB - using the processor");
+                }
+            }
+            foreach (bool gpu in tryGpu ? new[] { true, false } : new[] { false })
             {
                 progress?.Report(new Step(gpu ? "Starting the AI on the graphics card (takes a moment)" : "Starting the AI on the processor (slower)", 0));
                 why = await TryStartAsync(gpu, ct);
@@ -249,9 +400,30 @@ static class Ai
     }
 
     // ---------------- asking ----------------
-    /// <summary>Sends one picture and an instruction; returns the model's cleaned answer.</summary>
+    /// <summary>
+    /// Sends one picture and an instruction; returns the model's cleaned answer. If the graphics card fails (the AI
+    /// engine crashed or ran out of graphics memory), the AI restarts on the processor and asks again, and stays on
+    /// the processor for the rest of this run: the file keeps going instead of losing the AI.
+    /// </summary>
     public static async Task<string> AskAsync(string prompt, byte[] png, int maxTokens, bool oneLine, CancellationToken ct)
     {
+        try { return await AskOnceAsync(prompt, png, maxTokens, oneLine, ct); }
+        catch (Exception e) when (!ct.IsCancellationRequested && Device == "graphics card" && !forceProcessor
+                                  && (server == null || server.HasExited || e is HttpRequestException || e.Message.StartsWith("AI error 5")))
+        {
+            Log.Write("AI on the graphics card failed (" + e.Message + ") - switching to the processor");
+            forceProcessor = true;
+            SwitchedToProcessor = true;
+            Stop();
+            if (!await EnsureRunningAsync(null, ct)) throw;
+            return await AskOnceAsync(prompt, png, maxTokens, oneLine, ct);
+        }
+    }
+
+    static async Task<string> AskOnceAsync(string prompt, byte[] png, int maxTokens, bool oneLine, CancellationToken ct)
+    {
+        if (server == null || server.HasExited)
+            throw new HttpRequestException("the AI engine is not running");
         var body = new
         {
             model = "local",
@@ -355,26 +527,40 @@ static class Ai
             }
             if (zipUrl == null) throw new InvalidOperationException("The AI engine download was not found. Try again later.");
             string zip = Path.Combine(Dir, "engine.zip");
-            await DownloadAsync(dl, zipUrl, zip, "Downloading the AI engine", progress, 0.02, 0.06, ct);
+            await DownloadFileAsync(dl, zipUrl, zip, "Downloading the AI engine", progress, 0.02, 0.06, ct);
             if (Directory.Exists(EngineDir)) Directory.Delete(EngineDir, true);
             System.IO.Compression.ZipFile.ExtractToDirectory(zip, EngineDir);
             File.Delete(zip);
             if (ServerExe == null) throw new InvalidOperationException("The AI engine download did not contain llama-server.exe.");
         }
 
-        // Store version: reuse a model the Setup version already downloaded (copied, so the old copy keeps working)
-        if (Program.IsStore)
-            foreach (var f in new[] { model.Vision, model.File })
-            {
-                string old = Path.Combine(OldModelDir, f), dest = Path.Combine(ModelDir, f);
-                if (File.Exists(dest) || !File.Exists(old)) continue;
-                progress.Report(new Step($"Copying {model.Name} from the earlier version", f == model.File ? 0.5 : 0.1));
-                await Task.Run(() => { File.Copy(old, dest + ".part", true); File.Move(dest + ".part", dest, true); }, ct);
-            }
+        // (a model the earlier Setup / test version downloaded is used where it is: see ModelDir, nothing is copied)
 
-        // 2. the model and its picture reader, about 5.2 GB (resumes if interrupted)
-        await DownloadAsync(dl, model.Url + model.Vision, Path.Combine(ModelDir, model.Vision), $"Downloading {model.Name}'s picture reader", progress, 0.06, 0.16, ct);
-        await DownloadAsync(dl, model.Url + model.File, Path.Combine(ModelDir, model.File), $"Downloading {model.Name}", progress, 0.16, 0.95, ct);
+        // 2. the model and its picture reader (resumes if interrupted). First: the official size and fingerprint of
+        // each file, and is there enough free space for what is still to download?
+        var official = new Dictionary<string, (long size, string sha)>();
+        long need = 0;
+        foreach (var f in new[] { model.Vision, model.File })
+        {
+            string dest = Path.Combine(ModelDir, f);
+            if (File.Exists(dest)) continue;
+            var o = await OfficialFileAsync(model.Url + f, ct);
+            official[f] = o;
+            long have = File.Exists(dest + ".part") ? new FileInfo(dest + ".part").Length : 0;
+            need += Math.Max(0, o.size - have);
+        }
+        if (need > 0)
+        {
+            string root = Path.GetPathRoot(Path.GetFullPath(ModelDir));
+            long free = new DriveInfo(root).AvailableFreeSpace;
+            if (free < need + (500L << 20))
+                throw new FriendlyException($"Not enough free space for {model.Name}: it needs {Gb(need)}, and {root.TrimEnd('\\')} has {Gb(free)} free. " +
+                                            "Free some space, or choose another folder for the AI files.");
+        }
+        await DownloadAsync(dl, model.Url + model.Vision, Path.Combine(ModelDir, model.Vision), $"Downloading {model.Name}'s picture reader",
+                            official.GetValueOrDefault(model.Vision), progress, 0.06, 0.16, ct);
+        await DownloadAsync(dl, model.Url + model.File, Path.Combine(ModelDir, model.File), $"Downloading {model.Name}",
+                            official.GetValueOrDefault(model.File), progress, 0.16, 0.95, ct);
         Settings.Model = model.Id;                       // switch to the model just set up
         Stop();
 
@@ -388,8 +574,51 @@ static class Ai
         return "AI";
     }
 
-    static async Task DownloadAsync(HttpClient dl, string url, string dest, string label,
+    /// <summary>
+    /// The size and SHA-256 fingerprint the model website publishes for a file (Hugging Face sends them with the
+    /// redirect to the download). (0, null) when they can't be read: the download then still works, without the check.
+    /// </summary>
+    static async Task<(long size, string sha)> OfficialFileAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var noRedirect = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+            noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd("ConvertToMarkdown/2.0");
+            using var resp = await noRedirect.SendAsync(new HttpRequestMessage(HttpMethod.Head, url), ct);
+            long size = resp.Headers.TryGetValues("X-Linked-Size", out var s) && long.TryParse(s.FirstOrDefault(), out long n) ? n : 0;
+            string sha = resp.Headers.TryGetValues("X-Linked-ETag", out var e) ? e.FirstOrDefault()?.Trim('"', ' ').ToLowerInvariant() : null;
+            if (sha != null && !Regex.IsMatch(sha, "^[0-9a-f]{64}$")) sha = null;
+            return (size, sha);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("official file info: " + ex.Message); return (0, null); }
+    }
+
+    static async Task DownloadAsync(HttpClient dl, string url, string dest, string label, (long size, string sha) official,
                                     IProgress<Step> progress, double from, double to, CancellationToken ct)
+    {
+        await DownloadFileAsync(dl, url, dest, label, progress, from, to, ct);
+        if (official.size == 0 && official.sha == null) return;     // already there before, or the website gave no info
+        // the finished file must be exactly the official one: else it is damaged (it would fail later in a confusing way)
+        string part = dest;
+        long size = new FileInfo(part).Length;
+        bool ok = official.size == 0 || size == official.size;
+        if (ok && official.sha != null)
+        {
+            progress.Report(new Step(label + "  ·  checking the download", to));
+            await using var s = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, true);
+            string got = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s, ct)).ToLowerInvariant();
+            ok = got == official.sha;
+        }
+        if (!ok)
+        {
+            Log.Write($"download check failed: {Path.GetFileName(dest)} ({size} bytes)");
+            File.Delete(dest);
+            throw new FriendlyException("The download was damaged (it doesn't match the official file), so it was deleted. Please try again.");
+        }
+    }
+
+    static async Task DownloadFileAsync(HttpClient dl, string url, string dest, string label,
+                                        IProgress<Step> progress, double from, double to, CancellationToken ct)
     {
         if (File.Exists(dest)) { progress.Report(new Step(label + "  ·  already done", to)); return; }
         string part = dest + ".part";
@@ -434,7 +663,7 @@ static class Ai
         File.Move(part, dest, true);
     }
 
-    static string Gb(long b) => b >= 1e9 ? $"{b / 1e9:0.00} GB" : $"{b / 1e6:0} MB";
+    public static string Gb(long b) => b >= 1e9 ? $"{b / 1e9:0.00} GB" : $"{b / 1e6:0} MB";
 
     public static void RemoveModel(Model m)
     {
@@ -474,7 +703,8 @@ static class Settings
         public bool Describe { get; set; } = false;
         public bool HandwritingAi { get; set; } = true;
         public bool PcSetupDone { get; set; } = false;
-        public string PcTest { get; set; } = "";      // last speed test: "device|picture s|note s|date"
+        public string PcTest { get; set; } = "";      // last speed test (see PcCheck.Save)
+        public string AiFolder { get; set; } = "";    // a folder the user chose for the AI model files ("" = the app's own)
     }
 
     static Data Load()
@@ -506,6 +736,13 @@ static class Settings
     {
         get => Load().HandwritingAi;
         set { var d = Load(); d.HandwritingAi = value; Save(d); }
+    }
+
+    /// <summary>A folder the user chose for the AI model files; "" = the app's own folder.</summary>
+    public static string AiFolder
+    {
+        get => Load().AiFolder ?? "";
+        set { var d = Load(); d.AiFolder = value ?? ""; Save(d); }
     }
 
     /// <summary>True once the "Set up for this PC" test has run and a speed was chosen.</summary>
