@@ -185,7 +185,7 @@ static class Ai
     public static (string description, string text) SplitPicture(string answer, bool describe)
     {
         string a = (answer ?? "").Trim();
-        if (!describe) return ("", IsNone(a) ? "" : a);
+        if (!describe) return ("", IsNone(a) ? "" : DropNoneLines(a));
         var m = Regex.Match(a, @"DESCRIPTION\s*:\s*(.*?)\s*TEXT\s*:\s*(.*)", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         string desc, text;
         if (m.Success) { desc = m.Groups[1].Value; text = m.Groups[2].Value.Trim(); }
@@ -195,8 +195,12 @@ static class Ai
             desc = Regex.Replace(lines[0], @"^\s*DESCRIPTION\s*:\s*", "", RegexOptions.IgnoreCase);
             text = string.Join("\n", lines.Skip(1)).Trim();
         }
-        return (Regex.Replace(desc, @"\s+", " ").Trim(), IsNone(text) ? "" : text);
+        return (Regex.Replace(desc, @"\s+", " ").Trim(), IsNone(text) ? "" : DropNoneLines(text));
     }
+
+    /// <summary>A leftover "NONE" line (the AI's word for "no text") next to real text is removed.</summary>
+    static string DropNoneLines(string text) =>
+        string.Join("\n", text.Split('\n').Where(l => !(l.Trim().Length > 0 && IsNone(l)))).Trim();
 
     static bool IsNone(string t) => t.Trim().Length == 0 || Regex.IsMatch(t.Trim(), @"^\(?\s*(none|no text)\s*\)?\.?$", RegexOptions.IgnoreCase);
 
@@ -479,7 +483,43 @@ static class Ai
             string ln = Regex.Replace(raw, @"\s+", " ").Trim();
             if (ln.Length > 0 || (outp.Count > 0 && outp[^1].Length > 0)) outp.Add(ln);
         }
-        return string.Join("\n", outp).Trim();
+        return string.Join("\n", CollapseRepeatedBlocks(outp)).Trim();
+    }
+
+    /// <summary>
+    /// A small model sometimes gets stuck writing the same group of lines again and again (e.g. six bone names 40
+    /// times). A group of lines repeated right after itself is kept once, with a short note: 3+ copies of a group
+    /// of 3 or more lines, 4+ copies of 2 lines, 6+ copies of 1 line (real pictures rarely repeat that much in a row).
+    /// </summary>
+    static List<string> CollapseRepeatedBlocks(List<string> lines)
+    {
+        static bool Same(List<string> l, int a, int b, int n)
+        {
+            for (int k = 0; k < n; k++)
+                if (!string.Equals(l[a + k], l[b + k], StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+        var outp = new List<string>();
+        int i = 0;
+        while (i < lines.Count)
+        {
+            bool collapsed = false;
+            for (int size = 1; size <= 12 && !collapsed; size++)
+            {
+                if (i + 2 * size > lines.Count) break;
+                if (!lines.Skip(i).Take(size).Any(l => Regex.IsMatch(l, @"[A-Za-z؀-ۿ]"))) continue;
+                int copies = 1;
+                while (i + (copies + 1) * size <= lines.Count && Same(lines, i, i + copies * size, size)) copies++;
+                int needed = size >= 3 ? 3 : size == 2 ? 4 : 6;
+                if (copies < needed) continue;
+                outp.AddRange(lines.Skip(i).Take(size));
+                outp.Add($"[the AI repeated the lines above {copies} times; the extra copies were removed]");
+                i += copies * size;
+                collapsed = true;
+            }
+            if (!collapsed) outp.Add(lines[i++]);
+        }
+        return outp;
     }
 
     /// <summary>Cuts off a model that got stuck repeating the same few characters.</summary>

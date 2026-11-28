@@ -314,6 +314,15 @@ More accurate; automatic step-down if the GPU fails or runs out of memory; reope
 choose where AI files live (default inside the app's data folder, or a shared folder the user picks).
 The owner wants the app to run on every PC, low-end to high-end: reliability first, then speed.
 
+### After stage 7 — fixes from the owner's forearm lecture (41 pages, `Tests/private/forearm/`) ✅ committed
+`Ai.CollapseRepeatedBlocks`: a group of lines repeated right after itself (3+ copies of 3+ lines, 4+ of 2, 6+ of 1)
+is kept once + "[the AI repeated the lines above N times; the extra copies were removed]" (page 27 had 6 bone
+names 32-40×). `Ai.DropNoneLines`: a stray "NONE" line next to real picture text is removed. An identical picture
+already written out on an earlier page (same PNG fingerprint, > 3 lines of text) is shown as "*(same picture as page 7,
+Picture 3)*" (`firstSeenAt`, `pictureWhere`, `sameAs` in Converter.cs). Forearm .md 3107 → 2798 lines; all kit files and
+the renal lecture identical. Leftover: a cut-off partial copy after the note can remain (2 lines). Known, not fixed:
+bits of pictures covered by other pictures ("D / of r / Super"), messy handwriting (~50% understandable).
+
 ### Stage 8 — compare AI models (todo)
 Add Qwen3.5 4B as a candidate; compare with Qwen3-VL 4B and Gemma 4 on: Arabic in pictures (known error
 "بحد" read as "بعد", "الباراسيتامول" misspelled), symbols (lecture slide: `~ ELECTROLYTE (+) (-)` — Qwen now

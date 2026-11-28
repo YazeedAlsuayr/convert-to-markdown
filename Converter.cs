@@ -146,7 +146,7 @@ static class Converter
     static async Task<string> PdfAsync(string path, IProgress<Step> progress, CancellationToken ct)
     {
         progress.Report(new Step("Opening the PDF", 0));
-        lock (askedBefore) askedBefore.Clear();          // remembered answers are for one file only
+        lock (askedBefore) { askedBefore.Clear(); firstSeenAt.Clear(); }   // remembered answers are for one file only
         var clock = System.Diagnostics.Stopwatch.StartNew();
         WinPdfDocument winDoc;
         PigDocument pig;
@@ -307,13 +307,19 @@ static class Converter
                     {
                         ct.ThrowIfCancellationRequested();
                         progress.Report(new Step($"{here}  ·  reading picture {k + 1} of {pics.Count}", Done(i, (double)k / (pics.Count + 1))));
+                        pictureWhere = $"page {i}, Picture {k + 1}";
                         string answer = await AiRegionAsync(winPage, page, pics[k], describe ? Ai.PicturePrompt : Ai.PictureTextPrompt, 220, 900, ct);
+                        string repeatOf = answer != null ? sameAs : null;
+                        pictureWhere = null;
                         string text;
                         if (answer != null)
                         {
                             var (d, t) = Ai.SplitPicture(answer, describe);
-                            if (d.Length > 0) description.Add($"**Picture {k + 1}:** {d}");
-                            text = t;
+                            // the exact same picture was already written out on an earlier page: point there instead
+                            // of repeating a long list (a short text like "FLEXION" is simply kept)
+                            bool point = repeatOf != null && t.Split('\n').Length > 3;
+                            if (d.Length > 0) description.Add($"**Picture {k + 1}:** " + (point ? $"(same picture as {repeatOf})" : d));
+                            text = point ? $"*(same picture as {repeatOf})*" : t;
                         }
                         else
                         {
@@ -1017,13 +1023,31 @@ static class Converter
     static async Task<string> AskOnceAsync(string prompt, byte[] png, int maxTokens, CancellationToken ct)
     {
         string key = prompt + "|" + maxTokens + "|" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
-        lock (askedBefore) if (askedBefore.TryGetValue(key, out var known)) { Log.Write("AI: same picture as before, answer reused"); return known; }
+        sameAs = null;
+        lock (askedBefore)
+            if (askedBefore.TryGetValue(key, out var known))
+            {
+                Log.Write("AI: same picture as before, answer reused");
+                firstSeenAt.TryGetValue(key, out sameAs);
+                return known;
+            }
         string answer;
         if (await IsPlainAsync(png)) { Log.Write("AI: empty picture skipped"); answer = ""; }
         else answer = await Ai.AskAsync(prompt, png, maxTokens, false, ct);
-        lock (askedBefore) askedBefore[key] = answer;
+        lock (askedBefore)
+        {
+            askedBefore[key] = answer;
+            if (pictureWhere != null) firstSeenAt[key] = pictureWhere;
+        }
         return answer;
     }
+
+    // where each picture was first shown ("page 7, Picture 3"), so a repeat can point there instead of repeating it
+    static readonly Dictionary<string, string> firstSeenAt = new();
+    /// <summary>Set by the page loop before asking about a picture: where it is.</summary>
+    static string pictureWhere;
+    /// <summary>After asking: where the exact same picture was shown before (null = new picture).</summary>
+    static string sameAs;
 
     /// <summary>True when (almost) every pixel has the same color: nothing to read.</summary>
     static async Task<bool> IsPlainAsync(byte[] png)
