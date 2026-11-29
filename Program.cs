@@ -130,7 +130,8 @@ static class Program
         }
 
         int setupFlag = Array.IndexOf(args, "--setup-ai");
-        string setupId = setupFlag >= 0 && setupFlag + 1 < args.Length && !args[setupFlag + 1].StartsWith("--") ? args[setupFlag + 1] : Ai.Current.Id;
+        string setupId = setupFlag >= 0 && setupFlag + 1 < args.Length && !args[setupFlag + 1].StartsWith("--") ? args[setupFlag + 1]
+                       : Ai.Models.Any(Ai.HasModel) ? Ai.Current.Id : PcCheck.SuggestedModel(PcCheck.Look());   // nothing installed: the AI suggested for this PC
         var files = setupFlag >= 0
             ? new List<string> { SetupAiJob + ":" + setupId }
             : args.Where(a => !a.StartsWith("--")).Select(a => Path.GetFullPath(a.Trim('"'))).ToList();

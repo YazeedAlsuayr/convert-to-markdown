@@ -5,14 +5,15 @@ preferences, local paths and private test files; it is not on GitHub).
 
 ---
 
-## 0. Start here (state on 26 Nov 2026, evening)
+## 0. Start here (state on 29 Nov 2026)
 
 - **Branch:** work happens on **`dev`**. `main` = the safe copy (stage 1 only). Never commit to `main`.
 - **Stage 3 (Excel)** is committed and pushed on `dev` (commit `3088263`).
 - **Stage 4 (Word and PowerPoint)** is committed and pushed on `dev`.
 - **Stage 5 (speed)** is committed and pushed on `dev`.
 - **Stage 6 (error messages)** and **stage 7 (Speed settings, PC speed test, AI files folder, graphics card step-down, instant time left)** are committed and pushed on `dev`.
-  Next: stage 8 (compare AI models: Qwen3.5 4B vs Qwen3-VL 4B vs Gemma 4), then stage 9.
+- **Stage 8 (compare AI models)** is committed and pushed on `dev` (29 Nov).
+  Next: simpler Settings design (section 7, after stage 8; wait for the owner's yes), then stage 9.
 
 - **Also committed on `dev`:** handwriting fix (no lost notes vs `main`), honest "time left", window closes 1 s
   after success. **Owner decided (27 Nov): keep everything on `dev` until ALL stages (6-9) are done, then merge to `main`.**
@@ -69,8 +70,8 @@ The server only runs while converting and is tied to the app with a Windows Job 
 
 | Model id | Name | Files (in `<DataDir>\ai\model`) | Size |
 |---|---|---|---|
-| `qwen` (default, recommended) | Qwen3-VL 4B | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` + `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` (from huggingface Qwen/Qwen3-VL-4B-Instruct-GGUF) | ~3 GB |
-| `gemma` | Gemma 4 | `gemma-4-E4B-it-Q4_0.gguf` + `mmproj-gemma-4-E4B-it-Q8_0.gguf` (ggml-org/gemma-4-E4B-it-GGUF) | ~5.2 GB |
+| `qwen` (suggested under 6 GB or no card) | Qwen3-VL 4B | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` + `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` (from huggingface Qwen/Qwen3-VL-4B-Instruct-GGUF) | ~3 GB |
+| `gemma` (suggested for 6 GB+ cards) | Gemma 4 | `gemma-4-E4B-it-Q4_0.gguf` + `mmproj-gemma-4-E4B-it-Q8_0.gguf` (ggml-org/gemma-4-E4B-it-GGUF) | ~5.2 GB |
 
 ---
 
@@ -323,12 +324,36 @@ Picture 3)*" (`firstSeenAt`, `pictureWhere`, `sameAs` in Converter.cs). Forearm 
 the renal lecture identical. Leftover: a cut-off partial copy after the note can remain (2 lines). Known, not fixed:
 bits of pictures covered by other pictures ("D / of r / Super"), messy handwriting (~50% understandable).
 
-### Stage 8 — compare AI models (todo)
-Add Qwen3.5 4B as a candidate; compare with Qwen3-VL 4B and Gemma 4 on: Arabic in pictures (known error
-"بحد" read as "بعد", "الباراسيتامول" misspelled), symbols (lecture slide: `~ ELECTROLYTE (+) (-)` — Qwen now
-gets it), the lecture page 11 diagram (sometimes drops "Acute kidney disease (AKD)"), page 19 picture (Qwen
-invents Arabic text), handwriting. Pick the default; Gemma may become "More accurate".
-Also make the test kit less medical (add general content: invoice table, non-medical handwriting, chart).
+### Stage 8 — compare AI models ✅ done (committed and pushed on `dev`)
+Kit: `Tests/AI test kit/` (private; read `00 READ ME.md`): general G01-G15, bonus extra hard H01-H15, real crops
+R01-R20, 63 handwriting notes + 7 drawings, describe/layout D01-D11, keys, run scripts, results. Scores use half A
+(odd items, studied) and half B (even, unseen) so tuning to the kit shows up. Downloaded models: `F:\AI model tests`.
+Results (GTX 1070; general / bonus / real / handwriting): Qwen3-VL 97 / 13.0 of 15 / 83 / 76%; Gemma 4 with its own
+questions + 1.25x pictures 96 / 12.5 / 89 / 83%; Qwen3.5 91 / 11.1 / 80 / 75%; GLM-OCR 88 / - / 74 / 73%;
+PaddleOCR-VL 84 / - / 79 / 59%; Granite-Docling 44 (unusable); quick built-in reader 84 / 6.8 / 62 (10 s).
+Processor only: Gemma ~62 s per picture, Qwen ~72 s.
+Full files (test PDF / renal / IBS): Qwen 53 / 104 / 27 s; Gemma 46 / 81 / 27 s; Gemma reads AKD and CAPSULES,
+renal handwriting 82% vs 77%. "General" questions did not help Qwen on real files, so Qwen keeps its old questions.
+**Decision:** keep both. The PC check suggests Gemma on graphics cards with 6 GB+ and Qwen otherwise
+(`PcCheck.SuggestedModel`: setup screen, Advanced settings, tip for Qwen users, `--setup-ai`). An already
+downloaded AI stays selected.
+Gemma only (`Ai.cs`): own questions (`GemmaPrompt`), pictures 1.25x (`Enlarge`), extra answer cleanup
+(`GemmaClean`). Both: about 140 LaTeX names turned into symbols.
+**Keep `Enlarge` on the WPF method** (`TransformedBitmap` + `PngBitmapEncoder`): the WinRT encoder made different
+pictures and Gemma read some worse ("Loperamide" -> "Lopressor", handwriting 82% -> 80%). The WPF version makes
+the tested pictures byte for byte (41/41). Re-run after the fix: 44 / 81 / 27 s = 152 s, handwriting 82%, same text as
+tested. Advanced settings shows "Recommended for this PC" in blue next to the AI's name.
+Ideas not done: picture size chosen per picture; Gemma at normal size on the processor. The owner should check the
+"?" items in `key-handwriting.txt`. Kit is still mostly medical outside the G/H sets.
+
+### After stage 8 — simpler Settings (proposed 29 Nov, not started)
+Owner finds Settings too wordy; he liked the drawing ("very organized"). Plan: remove the "Accurate handwriting
+reading" tick (same as Faster / More accurate); one short line per item, longer explanations on mouse-over; times on
+the right of each choice; "More accurate: AI reads handwriting" / "Faster: quick reading of handwriting"; main page =
+speed, Describe tick, Advanced link, Convert files; Advanced = AI on/off, models, AI files, this PC + Test again.
+Keep red "twice as slow", blue times, blue "Recommended". Word the times as an example ("Example: 20-page PDF with
+10 pictures"). Fix: `Settings.PcTest` does not record which AI was tested, so times stay the old AI's after switching;
+store the model id and test again on switch.
 
 ### Stage 9 — testing setup and tidy-up (todo)
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;

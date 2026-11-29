@@ -311,6 +311,7 @@ static class Ai
     {
         Stop();
         port = FreePort();
+        runningGemma = Current.Id == "gemma";
         var psi = new ProcessStartInfo(ServerExe)
         {
             WorkingDirectory = Path.GetDirectoryName(ServerExe),
@@ -428,6 +429,12 @@ static class Ai
     {
         if (server == null || server.HasExited)
             throw new HttpRequestException("the AI engine is not running");
+        bool gemma = runningGemma;
+        if (gemma)
+        {
+            prompt = GemmaPrompt(prompt);
+            png = Enlarge(png, GemmaPictureScale);
+        }
         var body = new
         {
             model = "local",
@@ -458,16 +465,129 @@ static class Ai
         string usage = doc.RootElement.TryGetProperty("usage", out var u)
             ? $"{u.GetProperty("prompt_tokens").GetInt32()} in / {u.GetProperty("completion_tokens").GetInt32()} out" : "";
         Log.Write($"AI {ModelName}: {clock.Elapsed.TotalSeconds:0.0} s, {png.Length / 1024} KB picture, tokens {usage}");
+        if (gemma) text = GemmaClean(text);
         return Clean(CollapseRepeats(text), oneLine);
     }
 
+    // ---------------- Gemma 4: its own questions, bigger pictures and extra cleanup ----------------
+    // Stage 8 tests (AI test kit + the owner's real files): with these, Gemma 4 read the real files 16% faster than
+    // Qwen3-VL, with better handwriting (82% vs 77%) and fewer invented words on pictures. Qwen keeps the questions above.
+
+    /// <summary>True when the AI that is running now is Gemma 4.</summary>
+    static bool runningGemma;
+
+    /// <summary>Gemma looks at a picture with less detail than Qwen; 1.25x bigger pictures read small text better (tested: 1.2x, 1.25x, 2x).</summary>
+    const double GemmaPictureScale = 1.25;
+
+    /// <summary>One rule for every symbol, instead of a list of examples.</summary>
+    const string SymbolRule =
+        "Copy every character exactly as it looks, using the real Unicode character for any symbol: math signs (× ÷ ± ≤ ≥ ≠ ≈ √ ∞ Σ ∫), " +
+        "arrows (→ ← ↑ ↓ ↔), ticks and crosses (✓ ✗), Greek letters, superscripts and subscripts (x², H₂O, 10⁻³, Na⁺), currency, units, bullets and Arabic vowel marks. " +
+        "Never write a symbol as a word, as LaTeX or as a keyboard look-alike (no ^, _, ->, x for ×). " +
+        "Marks at the start of a line (-, ~, *, x, ✓, arrows) are copied too; a plus or minus inside a small circle next to a word is written (+) or (-) after that word. " +
+        "Do not translate, explain, summarise or correct anything.";
+    const string GemmaPictureRules =
+        " Include every label, also small text next to arrows and lines. Thin lines that lead from a label to a part of a drawing are not arrows: do not write them." +
+        " For an answer option or box that is ticked, filled, circled or highlighted, add (marked) at the end of that line." +
+        " If there is no text at all, reply with exactly NONE and nothing else.";
+    /// <summary>Gemma wrote letters for drawn shapes (bones, boxes) in pen notes; with this it says NONE (0 of 6 -> 6 of 6).</summary>
+    const string GemmaNoteRules =
+        " Shapes are not letters: a box, circle, oval, outline of a bone or hand, bracket, arrow or line on its own is NONE. Never invent letters for a drawing." +
+        " Even if a shape looks a little like a letter, a drawing is NONE.";
+    const string GemmaLayoutRules =
+        " Count the columns carefully. Mention every coloured box, border, banner and watermark.";
+
+    /// <summary>The app's question in Gemma's own version.</summary>
+    static string GemmaPrompt(string p)
+    {
+        if (p.StartsWith("This picture shows")) return p + GemmaNoteRules;      // pen notes
+        if (p == DescribePrompt) return p + GemmaLayoutRules;                  // page layout
+        p = p.Replace("keeping arrows as -> and every symbol exactly as drawn. ", "");
+        p = p.Contains(Symbols) ? p.Replace(Symbols, SymbolRule) : p + " " + SymbolRule;
+        return p + GemmaPictureRules;
+    }
+
+    /// <summary>A bigger copy of the picture. The same method the stage 8 tests used (another method gave different reading).</summary>
+    static byte[] Enlarge(byte[] png, double scale)
+    {
+        try
+        {
+            var source = new System.Windows.Media.Imaging.BitmapImage();
+            source.BeginInit();
+            source.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            source.StreamSource = new MemoryStream(png);
+            source.EndInit();
+            var bigger = new System.Windows.Media.Imaging.TransformedBitmap(source, new System.Windows.Media.ScaleTransform(scale, scale));
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bigger));
+            using var output = new MemoryStream();
+            encoder.Save(output);
+            return output.ToArray();
+        }
+        catch (Exception e)
+        {
+            Log.Write("AI: could not enlarge the picture (" + e.Message + "), sending it as it is");
+            return png;
+        }
+    }
+
+    static readonly Dictionary<char, char> Sup = new() { ['0'] = '⁰', ['1'] = '¹', ['2'] = '²', ['3'] = '³', ['4'] = '⁴', ['5'] = '⁵', ['6'] = '⁶', ['7'] = '⁷', ['8'] = '⁸', ['9'] = '⁹', ['+'] = '⁺', ['-'] = '⁻', ['='] = '⁼', ['('] = '⁽', [')'] = '⁾', ['n'] = 'ⁿ', ['i'] = 'ⁱ' };
+    static readonly Dictionary<char, char> Sub = new() { ['0'] = '₀', ['1'] = '₁', ['2'] = '₂', ['3'] = '₃', ['4'] = '₄', ['5'] = '₅', ['6'] = '₆', ['7'] = '₇', ['8'] = '₈', ['9'] = '₉', ['+'] = '₊', ['-'] = '₋', ['='] = '₌', ['('] = '₍', [')'] = '₎' };
+    static readonly Dictionary<string, string> Icons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["checkmark"] = "✓", ["check mark"] = "✓", ["tick mark"] = "✓", ["tick"] = "✓", ["cross mark"] = "✗", ["circled plus"] = "(+)",
+        ["circled minus"] = "(-)", ["plus in a circle"] = "(+)", ["minus in a circle"] = "(-)", ["bullet point"] = "•", ["right arrow"] = "→",
+        ["left arrow"] = "←", ["up arrow"] = "↑", ["down arrow"] = "↓", ["degree sign"] = "°", ["checkbox"] = "☐", ["empty box"] = "☐",
+        ["oplus"] = "(+)", ["ominus"] = "(-)"
+    };
+
+    /// <summary>Gemma's habits: a sentence instead of NONE, LaTeX and ^ powers, icons named in words, the Arabic stretch line.</summary>
+    static string GemmaClean(string s)
+    {
+        if (Regex.IsMatch(s.Trim(), @"^[^\n]{0,40}\b(no|not contain any|without any) (discernible |visible |readable |legible |clear )?(text|words|writing)\b[^\n]{0,120}$", RegexOptions.IgnoreCase))
+            return "NONE";
+        s = Regex.Replace(s, @"\\text\{([^}]*)\}", "$1");
+        s = Regex.Replace(s, @"\\frac\{([^{}]*)\}\{([^{}]*)\}", "$1/$2");
+        s = Regex.Replace(s, @"\\sqrt\{([^{}]*)\}", "√($1)");
+        s = Regex.Replace(s, @"\\([A-Za-z]+)", m => Latex.TryGetValue(m.Groups[1].Value, out var u) ? u : m.Value);
+        s = Regex.Replace(s, @"\$([^$\n]{1,80})\$", "$1");
+        s = Regex.Replace(s, @"[\(\[]\s*(" + string.Join("|", Icons.Keys.Select(Regex.Escape)) + @")\s*[\)\]]",
+            m => Icons[m.Groups[1].Value], RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\^\{?([0-9n+\-=()i]{1,4})\}?", m => m.Groups[1].Value.All(Sup.ContainsKey) ? new string(m.Groups[1].Value.Select(c => Sup[c]).ToArray()) : m.Value);
+        s = Regex.Replace(s, @"(?<=[A-Za-z\)])_\{?([0-9+\-=()]{1,3})\}?", m => new string(m.Groups[1].Value.Select(c => Sub[c]).ToArray()));
+        s = s.Replace("<->", "↔").Replace("<=>", "⇔").Replace("=>", "⇒").Replace("->", "→").Replace("<-", "←").Replace("+/-", "±").Replace("+-", "±");
+        s = s.Replace("ـ", "");                                        // Arabic stretch line (tatweel) is decoration
+        s = Regex.Replace(s, @"(\p{Ll})-\r?\n(\p{Ll})", "$1$2");       // "expect-\nations" -> "expectations"
+        return s;
+    }
+
+    /// <summary>LaTeX names an AI sometimes writes instead of the symbol (stage 8: about 140, was 25).</summary>
     static readonly Dictionary<string, string> Latex = new()
     {
         ["leftrightarrow"] = "↔", ["Leftrightarrow"] = "⇔", ["rightarrow"] = "→", ["Rightarrow"] = "⇒",
         ["leftarrow"] = "←", ["Leftarrow"] = "⇐", ["uparrow"] = "↑", ["downarrow"] = "↓", ["nearrow"] = "↗",
-        ["searrow"] = "↘", ["to"] = "→", ["neq"] = "≠", ["ne"] = "≠", ["geq"] = "≥", ["ge"] = "≥",
-        ["leq"] = "≤", ["le"] = "≤", ["mu"] = "μ", ["approx"] = "≈", ["times"] = "×", ["pm"] = "±",
-        ["circ"] = "°", ["cdot"] = "·", ["alpha"] = "α", ["beta"] = "β", ["Delta"] = "Δ", ["percent"] = "%"
+        ["searrow"] = "↘", ["swarrow"] = "↙", ["nwarrow"] = "↖", ["updownarrow"] = "↕", ["to"] = "→", ["gets"] = "←",
+        ["longrightarrow"] = "→", ["longleftarrow"] = "←", ["Longrightarrow"] = "⇒", ["implies"] = "⇒", ["iff"] = "⇔",
+        ["mapsto"] = "↦", ["hookrightarrow"] = "↪", ["rightleftharpoons"] = "⇌", ["rightleftarrows"] = "⇄",
+        ["circlearrowright"] = "↻", ["circlearrowleft"] = "↺", ["curvearrowright"] = "↷", ["curvearrowleft"] = "↶",
+        ["neq"] = "≠", ["ne"] = "≠", ["geq"] = "≥", ["ge"] = "≥", ["leq"] = "≤", ["le"] = "≤", ["approx"] = "≈",
+        ["sim"] = "~", ["simeq"] = "≃", ["equiv"] = "≡", ["propto"] = "∝", ["ll"] = "≪", ["gg"] = "≫",
+        ["times"] = "×", ["div"] = "÷", ["pm"] = "±", ["mp"] = "∓", ["cdot"] = "·", ["ast"] = "*",
+        ["circ"] = "°", ["degree"] = "°", ["percent"] = "%", ["infty"] = "∞", ["partial"] = "∂", ["nabla"] = "∇",
+        ["sum"] = "Σ", ["prod"] = "Π", ["int"] = "∫", ["oint"] = "∮", ["sqrt"] = "√", ["prime"] = "′",
+        ["in"] = "∈", ["notin"] = "∉", ["subset"] = "⊂", ["supset"] = "⊃", ["subseteq"] = "⊆", ["supseteq"] = "⊇",
+        ["cup"] = "∪", ["cap"] = "∩", ["emptyset"] = "∅", ["varnothing"] = "∅", ["forall"] = "∀", ["exists"] = "∃",
+        ["neg"] = "¬", ["land"] = "∧", ["lor"] = "∨", ["angle"] = "∠", ["perp"] = "⊥", ["parallel"] = "∥",
+        ["therefore"] = "∴", ["because"] = "∵", ["ldots"] = "…", ["dots"] = "…", ["cdots"] = "⋯",
+        ["alpha"] = "α", ["beta"] = "β", ["gamma"] = "γ", ["delta"] = "δ", ["epsilon"] = "ε", ["varepsilon"] = "ε",
+        ["zeta"] = "ζ", ["eta"] = "η", ["theta"] = "θ", ["iota"] = "ι", ["kappa"] = "κ", ["lambda"] = "λ", ["mu"] = "μ",
+        ["nu"] = "ν", ["xi"] = "ξ", ["pi"] = "π", ["rho"] = "ρ", ["sigma"] = "σ", ["tau"] = "τ", ["upsilon"] = "υ",
+        ["phi"] = "φ", ["varphi"] = "φ", ["chi"] = "χ", ["psi"] = "ψ", ["omega"] = "ω",
+        ["Gamma"] = "Γ", ["Delta"] = "Δ", ["Theta"] = "Θ", ["Lambda"] = "Λ", ["Xi"] = "Ξ", ["Pi"] = "Π",
+        ["Sigma"] = "Σ", ["Phi"] = "Φ", ["Psi"] = "Ψ", ["Omega"] = "Ω",
+        ["checkmark"] = "✓", ["oplus"] = "(+)", ["ominus"] = "(-)", ["star"] = "★", ["bigstar"] = "★", ["bullet"] = "•",
+        ["square"] = "□", ["blacksquare"] = "■", ["bigcirc"] = "○", ["triangle"] = "△", ["diamond"] = "◇",
+        ["dagger"] = "†", ["ddagger"] = "‡", ["S"] = "§", ["copyright"] = "©", ["hbar"] = "ħ", ["ell"] = "ℓ"
     };
 
     static string Clean(string s, bool oneLine)

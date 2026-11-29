@@ -109,15 +109,24 @@ class SetupWindow : Window
         page.Children.Add(Heading("Choose the AI"));
         page.Children.Add(Paragraph("The AI reads the text in pictures, screenshots and handwriting, and can describe pages. " +
                                     "It runs on your graphics card, offline, and is downloaded once. You can change this later in Settings."));
-        page.Children.Add(ModelCard("qwen", "Qwen3-VL 4B", new[] { ("Recommended", Accent), ("Faster", Green) },
-            "About 3 GB. Best at copying text exactly, including Arabic and screenshots."));
-        // Gemma 4 needs a bigger graphics card: say so when this PC's card is too small (it would run on the processor)
-        pc ??= PcCheck.Look();
+        // the AI suggested for this PC (Gemma 4 on a graphics card with 6 GB or more, Qwen otherwise) is chosen at first;
+        // an AI that is already downloaded stays chosen, so nobody is pushed into a new download
+        if (pc == null)
+        {
+            pc = PcCheck.Look();
+            var already = Ai.Models.FirstOrDefault(HasModelHere);
+            model = already?.Id ?? PcCheck.SuggestedModel(pc);
+        }
+        string suggested = PcCheck.SuggestedModel(pc);
+        (string, Brush)[] Tags(string id, (string, Brush) extra) =>
+            id == suggested ? new[] { ("Recommended for this PC", Accent), extra } : new[] { extra };
         string gemmaNote = pc.GpuGb > 0.5 && pc.GpuGb < 6
             ? $" Your graphics card has {pc.GpuGb:0} GB: Gemma 4 needs 6 GB or more, so it would be slow on this PC."
-            : "";
-        page.Children.Add(ModelCard("gemma", "Gemma 4", new[] { ("Slower", Orange) },
-            "About 5.2 GB. Writes longer descriptions; good at spotting ticked or circled answers." + gemmaNote));
+            : pc.GpuGb <= 0.5 ? " Without a graphics card it is slow." : "";
+        page.Children.Add(ModelCard("gemma", "Gemma 4", Tags("gemma", ("Best on 6 GB+ cards", Green)),
+            "About 5.2 GB. On a graphics card with 6 GB or more it is about 15% faster and reads handwriting and small text better." + gemmaNote));
+        page.Children.Add(ModelCard("qwen", "Qwen3-VL 4B", Tags("qwen", ("Smaller", Green)),
+            "About 3 GB. Runs well on smaller graphics cards (4 GB). Adds the fewest extra words; best page descriptions."));
         page.Children.Add(ModelCard("none", "No AI", new[] { ("Fastest", Green) },
             "Nothing to download. A quick built-in reader reads the text in pictures and handwriting (less accurate). Typed text works the same."));
         if (model != "none")

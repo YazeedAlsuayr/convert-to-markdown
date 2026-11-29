@@ -252,7 +252,7 @@ partial class SettingsWindow : Window
     static void Detach(UIElement e) => (VisualTreeHelper.GetParent(e) as Panel ?? LogicalTreeHelper.GetParent(e) as Panel)?.Children.Remove(e);
 
     /// <summary>A Windows 11 style tick with a title and a grey explanation under it.</summary>
-    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null)
+    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null, bool recommended = false)
     {
         var glyph = new TextBlock
         {
@@ -270,7 +270,10 @@ partial class SettingsWindow : Window
         Show();
 
         var texts = new StackPanel();
-        texts.Children.Add(new TextBlock { Text = text, FontSize = 13 });
+        var title = new TextBlock { FontSize = 13 };
+        title.Inlines.Add(new System.Windows.Documents.Run(text));
+        if (recommended) title.Inlines.Add(new System.Windows.Documents.Run("   Recommended for this PC") { Foreground = Accent, FontSize = 12, FontWeight = FontWeights.SemiBold });
+        texts.Children.Add(title);
         var expl = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
         expl.Inlines.Add(new System.Windows.Documents.Run(explanation));
         if (costWarning != null)                       // the time cost, in red so it's easy to spot
@@ -296,8 +299,10 @@ partial class SettingsWindow : Window
     {
         modelList.Children.Clear();
         var installed = Ai.Models.Where(Ai.HasModel).ToList();
+        pcInfo ??= PcCheck.Look();
+        var suggested = Ai.Find(PcCheck.SuggestedModel(pcInfo));
         if (Ai.ServerExe == null || installed.Count == 0)
-            aiStatus.Text = "The AI is not set up yet. \"Set up AI\" downloads Qwen3-VL 4B once (about 3 GB).";
+            aiStatus.Text = $"The AI is not set up yet. \"Set up AI\" downloads {suggested.Name} once ({suggested.Size}), the best AI for this PC.";
         else if (!Settings.UseAi)
             aiStatus.Text = "The AI is turned off.";
         else
@@ -307,6 +312,13 @@ partial class SettingsWindow : Window
         {
             modelList.Children.Add(new TextBlock { Text = "AI model", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) });
             foreach (var m in Ai.Models) modelList.Children.Add(ModelRow(m));
+            // someone using Qwen on a PC where Gemma 4 does better: a short tip, nothing is changed for them
+            if (installed.Count > 0 && Ai.Current.Id != suggested.Id && !Ai.HasModel(suggested) && suggested.Id == "gemma")
+                modelList.Children.Add(new TextBlock
+                {
+                    Text = $"Tip: on this PC Gemma 4 is about 15% faster and reads handwriting and small text better ({suggested.Size} download).",
+                    FontSize = 12, Foreground = Accent, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0)
+                });
         }
 
         buttons.Children.Clear();
@@ -330,6 +342,7 @@ partial class SettingsWindow : Window
         string note = !has ? $"Not downloaded  ·  {m.Size}"
                     : inUse ? $"In use  ·  {m.Size} on disk"
                     : $"Installed  ·  {m.Size} on disk";
+        pcInfo ??= PcCheck.Look();
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -338,7 +351,7 @@ partial class SettingsWindow : Window
             if (!Ai.HasModel(m)) return;                  // download it first
             Settings.Model = m.Id;
             Refresh();
-        });
+        }, recommended: m.Id == PcCheck.SuggestedModel(pcInfo));
         grid.Children.Add(tick);
         UIElement button = null;
         if (!has)
@@ -376,7 +389,8 @@ partial class SettingsWindow : Window
 
     void SetUpAi()
     {
-        Program.Pending.Enqueue(Program.SetupAiJob + ":qwen");
+        pcInfo ??= PcCheck.Look();
+        Program.Pending.Enqueue(Program.SetupAiJob + ":" + PcCheck.SuggestedModel(pcInfo));
         OpenConversion();
     }
 

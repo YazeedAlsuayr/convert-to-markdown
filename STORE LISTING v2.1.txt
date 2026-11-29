@@ -24,7 +24,7 @@ What it reads
 - Headers and footers that repeat on every page are written once, and blank pages are marked
 
 Built-in offline AI (optional)
-Choose an AI model on first start. It is downloaded once and then works without the internet, on your graphics card. It reads the text in pictures and handwriting and can describe each page's layout. You can also skip the AI: Windows then reads pictures and handwriting itself.
+Choose an AI model on first start; the app suggests the best one for your PC. It is downloaded once and then works without the internet, on your graphics card. It reads the text in pictures and handwriting and can describe each page's layout. You can also skip the AI: a quick built-in reader then reads pictures and handwriting.
 
 Made for
 Students and teachers, office and research work, and anyone who wants the content of their files as text they can search, edit, summarize or reuse.
@@ -60,6 +60,7 @@ Free and open source
 - Handwritten notes are now read by the built-in AI, which is far more accurate
 - Symbols in pictures (arrows, plus and minus signs, bullets) are copied as drawn
 - Arabic lists and percentages are written correctly
+- The app checks your PC and suggests the best AI: Gemma 4 on graphics cards with 6 GB or more (faster, better handwriting), Qwen3-VL on smaller ones
 
 
 ==================== SEARCH TERMS (up to 7) ====================

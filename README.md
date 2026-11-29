@@ -23,12 +23,13 @@ Old `.doc`, `.ppt` and `.xls` files: save them in the new format first.
 
 ## Built-in AI (optional, offline)
 
-Runs [llama.cpp](https://github.com/ggml-org/llama.cpp) on your graphics card. You choose the model on first start:
+Runs [llama.cpp](https://github.com/ggml-org/llama.cpp) on your graphics card. You choose the model on first start;
+the app suggests the best one for your PC:
 
 | Model | Download | Notes |
 |---|---|---|
-| Qwen3-VL 4B | about 3 GB | Recommended: faster, best at copying text exactly |
-| Gemma 4 | about 5.2 GB | Slower, longer descriptions |
+| Gemma 4 | about 5.2 GB | Suggested for graphics cards with 6 GB or more: faster there, better at handwriting and small text |
+| Qwen3-VL 4B | about 3 GB | Suggested for smaller graphics cards or none: smaller, adds the fewest extra words |
 | No AI | nothing | Fastest; a quick built-in reader reads pictures and handwriting (less accurate) |
 
 ## Install

@@ -19,6 +19,12 @@ static class PcCheck
 {
     public record Info(string Gpu, double GpuGb, double RamGb, string Cpu, int Cores, double FreeGb);
 
+    /// <summary>
+    /// The AI to suggest for this PC (stage 8 tests): Gemma 4 on a graphics card with 6 GB or more (faster there, better
+    /// handwriting and small text); Qwen3-VL on smaller cards or without one (smaller download, needs about 4 GB).
+    /// </summary>
+    public static string SuggestedModel(Info i) => i.GpuGb >= 6 ? "gemma" : "qwen";
+
     /// <summary>The AI's speed in seconds: one picture, one group of handwriting notes, and for "Describe layout and
     /// pictures": one page layout and one picture described.</summary>
     public record Speed(string Device, double PictureSec, double NoteSec, double LayoutSec, double PictureDescribeSec, bool Readable, DateTime When);
