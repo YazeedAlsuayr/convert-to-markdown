@@ -27,6 +27,7 @@ static class Program
     public static readonly ConcurrentQueue<string> Pending = new();
     public const string SetupAiJob = "::setup-ai";
     public static event Action FilesArrived;
+    public static bool BackToSettings;      // an AI download was started from Settings: open Settings again when it is done
 
     [STAThread]
     static int Main(string[] args)

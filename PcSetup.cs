@@ -1,5 +1,5 @@
 // "Set up for this PC": a quick look at the PC, a short AI speed test with built-in samples, and the choice
-// Faster / More accurate with time estimates (the recommended one is marked). It is a page of the Settings
+// More accurate / Faster with time estimates (the recommended one is marked). It is a page of the Settings
 // window (same look), shown once after the AI is set up and reopenable from Settings any time.
 
 using System.Diagnostics;
@@ -27,7 +27,7 @@ static class PcCheck
 
     /// <summary>The AI's speed in seconds: one picture, one group of handwriting notes, and for "Describe layout and
     /// pictures": one page layout and one picture described.</summary>
-    public record Speed(string Device, double PictureSec, double NoteSec, double LayoutSec, double PictureDescribeSec, bool Readable, DateTime When);
+    public record Speed(string Device, double PictureSec, double NoteSec, double LayoutSec, double PictureDescribeSec, bool Readable, DateTime When, string Model, string Pc = "");
 
     // ---------------- the PC ----------------
     public static Info Look()
@@ -214,7 +214,7 @@ static class PcCheck
         double picDescribe = clock.Elapsed.TotalSeconds;
 
         bool readable = answer.Replace(",", "").Contains("18450") && answer.Contains("Revenue", StringComparison.OrdinalIgnoreCase);
-        var s = new Speed(Ai.Device, pic / 2, note / 2, layout, picDescribe, readable, DateTime.Now);
+        var s = new Speed(Ai.Device, pic / 2, note / 2, layout, picDescribe, readable, DateTime.Now, Ai.Current.Id);
         Log.Write($"PC test: AI on the {s.Device}, picture {s.PictureSec:0.0} s, handwriting {s.NoteSec:0.0} s, " +
                   $"page layout {s.LayoutSec:0.0} s, picture described {s.PictureDescribeSec:0.0} s, answer {(readable ? "right" : "WRONG")}");
         return s;
@@ -266,21 +266,44 @@ static class PcCheck
     static string N(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
     static double D(string v) => double.Parse(v, CultureInfo.InvariantCulture);
 
-    public static string Save(Speed s) => string.Join("|", "v2", s.Device, N(s.PictureSec), N(s.NoteSec), N(s.LayoutSec), N(s.PictureDescribeSec),
-        s.Readable ? "1" : "0", s.When.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+    // Saved results: one per AI (so switching AI doesn't test again), separated by new lines. Each remembers the PC's
+    // hardware: after a change of graphics card, processor or memory the results don't count and the AI is tested again.
 
-    /// <summary>The saved test, or null (none yet, or an older test without the Describe times: test again).</summary>
-    public static Speed Load(string saved)
+    /// <summary>Graphics card and its memory, processor and RAM.</summary>
+    static string Hardware => hardware ??= Look() is var i
+        ? $"{i.Gpu}, {i.GpuGb:0} GB, {i.Cpu}, {i.RamGb:0} GB".Replace('|', '/').Replace('\n', ' ') : "";
+    static string hardware;
+
+    static string Line(Speed s) => string.Join("|", "v4", s.Device, N(s.PictureSec), N(s.NoteSec), N(s.LayoutSec), N(s.PictureDescribeSec),
+        s.Readable ? "1" : "0", s.When.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), s.Model, s.Pc);
+
+    /// <summary>One saved line, or null. "v3" did not record the hardware (it is taken to be this PC); the older "v2"
+    /// did not record the AI either (Model is empty, so it is tested again).</summary>
+    static Speed Parse(string line)
     {
         try
         {
-            var p = saved.Split('|');
-            if (p.Length < 8 || p[0] != "v2") return null;
+            var p = line.Split('|');
+            if (p.Length < 8 || (p[0] != "v2" && p[0] != "v3" && p[0] != "v4")) return null;
             return new Speed(p[1], D(p[2]), D(p[3]), D(p[4]), D(p[5]), p[6] == "1",
-                             DateTime.ParseExact(p[7], "yyyy-MM-dd", CultureInfo.InvariantCulture));
+                             DateTime.ParseExact(p[7], "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                             p.Length > 8 ? p[8] : "", p.Length > 9 ? p[9] : Hardware);
         }
         catch { return null; }
     }
+
+    static List<Speed> All(string saved) => (saved ?? "").Split('\n').Select(Parse).Where(s => s != null).ToList();
+
+    /// <summary>The saved results with this one added (it replaces the same AI's old one and any from other hardware).</summary>
+    public static string Save(string saved, Speed s) => string.Join("\n",
+        All(saved).Where(o => o.Model.Length > 0 && o.Model != s.Model && o.Pc == Hardware)
+                  .Append(s with { Pc = Hardware }).Select(Line));
+
+    /// <summary>The result for the AI in use, or else the latest one (good enough for "time left"), or null.</summary>
+    public static Speed Load(string saved) => ForCurrentAi(saved) ?? All(saved).LastOrDefault();
+
+    /// <summary>The result for the AI in use, measured on this PC's hardware, or null (then Settings tests it).</summary>
+    public static Speed ForCurrentAi(string saved) => All(saved).LastOrDefault(s => s.Model == Ai.Current.Id && s.Pc == Hardware);
 }
 
 /// <summary>The Speed section at the top of Settings: Faster / More accurate with times from this PC's test.</summary>
@@ -289,62 +312,49 @@ partial class SettingsWindow
     readonly StackPanel speedPanel = new();
     PcCheck.Info pcInfo;
     CancellationTokenSource testCts;
-    bool testing, testHooked;
+    bool testing, testHooked, testDeclined;
     TextBlock testStatus;
     string testProblem;
 
     /// <summary>Opened from the first-run setup or --setup-pc: Settings, with the speed test if there is none yet.</summary>
     void ShowPcPage() => ShowSettingsPage();
 
-    /// <summary>The first time (no test yet, AI on): test straight away, once the window is open.</summary>
+    /// <summary>No result for the AI in use on this hardware (each AI is tested once): test straight away, once the
+    /// window is open. Not again by itself after the user pressed Cancel.</summary>
     void StartTestIfNeeded()
     {
-        if (!Ai.Enabled || testing || PcCheck.Load(Settings.PcTest) != null || testProblem != null) return;
+        if (!Ai.Enabled || testing || testDeclined || testProblem != null || PcCheck.ForCurrentAi(Settings.PcTest) != null) return;
         if (IsLoaded) { _ = RunTestAsync(); return; }
         RoutedEventHandler start = null;
         start = (_, _) => { Loaded -= start; _ = RunTestAsync(); };     // before that, updates can't reach the window
         Loaded += start;
     }
 
-    UIElement Section(string text) => new TextBlock { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 2) };
-
     TextBlock Para(string text, bool warn = false) => new()
     {
         Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0),
-        Foreground = warn ? new SolidColorBrush(dark ? Color.FromRgb(0xFC, 0xE1, 0x00) : Color.FromRgb(0x9D, 0x5D, 0x00)) : Sub
+        Foreground = warn ? Warn : Sub
     };
 
-    /// <summary>A small clickable word in the accent color ("Test again", "Cancel").</summary>
+    /// <summary>A small clickable word in the accent color ("Advanced settings").</summary>
     TextBlock Link(string text, Action click)
     {
-        var t = new TextBlock { Text = text, FontSize = 12, Foreground = Accent, Cursor = Cursors.Hand };
+        var t = new TextBlock { Text = text, FontSize = 12, Foreground = AccentText, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
         t.MouseEnter += (_, _) => t.TextDecorations = TextDecorations.Underline;
         t.MouseLeave += (_, _) => t.TextDecorations = null;
         t.MouseLeftButtonUp += (_, _) => click();
         return t;
     }
 
-    /// <summary>Grey text followed by a link, on one line when it fits.</summary>
-    UIElement LineWithLink(string text, string link, Action click)
+    /// <summary>Grey text on the left, a normal button on the right ("Test this PC", "Cancel").</summary>
+    UIElement LineWithButton(TextBlock text, string label, Action click)
     {
-        var t = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-        if (text.Length > 0) t.Inlines.Add(new System.Windows.Documents.Run(text + "  "));
-        var l = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(link)) { Foreground = Accent, TextDecorations = null, Cursor = Cursors.Hand };
-        l.MouseEnter += (_, _) => l.TextDecorations = TextDecorations.Underline;
-        l.MouseLeave += (_, _) => l.TextDecorations = null;
-        l.Click += (_, _) => click();
-        t.Inlines.Add(l);
-        return t;
-    }
-
-    /// <summary>Grey text on the left, a normal button on the right ("Test again", "Test this PC", "Cancel").</summary>
-    UIElement LineWithButton(string text, string label, Action click)
-    {
-        var row = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        var row = new Grid { Margin = new Thickness(0, 4, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = text, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap,
-                                         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        text.Margin = new Thickness(0, 0, 8, 0);
+        text.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(text);
         var b = MakeButton(label, click, false);
         b.Margin = new Thickness(0);
         b.VerticalAlignment = VerticalAlignment.Center;
@@ -353,112 +363,113 @@ partial class SettingsWindow
         return row;
     }
 
-    /// <summary>"This PC: graphics card · memory · free space" for the Advanced part.</summary>
+    /// <summary>"This PC: graphics card · free space · Test again" on the Advanced page.</summary>
     UIElement PcInfoLine()
     {
         pcInfo ??= PcCheck.Look();
         var i = pcInfo;
-        string gpu = i.Gpu.Length == 0 ? "no graphics card found" : i.GpuGb >= 0.5 ? $"{i.Gpu} ({i.GpuGb:0} GB)" : i.Gpu;
+        string name = i.Gpu.Replace("NVIDIA GeForce ", "").Replace("(TM)", "").Replace("(R)", "");
+        string gpu = i.Gpu.Length == 0 ? "No graphics card found" : i.GpuGb >= 0.5 ? $"{name} ({i.GpuGb:0} GB)" : name;
         // free space on the drive of the AI files (the drive that matters for them), with its letter
         string free = "";
         try
         {
             string drive = Path.GetPathRoot(Path.GetFullPath(Ai.ModelDir));
-            free = $" · {new DriveInfo(drive).AvailableFreeSpace / 1073741824.0:0} GB free on {drive.TrimEnd('\\')}";
+            free = $"  ·  {new DriveInfo(drive).AvailableFreeSpace / 1073741824.0:0} GB free on {drive.TrimEnd('\\')}";
         }
         catch { }
-        return new TextBlock { Text = $"This PC: {gpu} · {i.RamGb:0} GB memory{free}", FontSize = 12, Foreground = Sub,
-                               TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+        string info = (i.Gpu.Length > 0 ? i.Gpu + "\n" : "") + $"{i.RamGb:0} GB memory";
+        if (PcCheck.Load(Settings.PcTest) is { } s)
+            info += $"\nSpeed tested {s.When.ToString("d MMM yyyy", CultureInfo.InvariantCulture)} on the {s.Device}" +
+                    (Ai.Find(s.Model) is { } m ? $" with {m.Name}" : "") + ".";
+        // the test's progress and result are shown on the Settings page, so go there
+        return InfoRow("This PC", info, gpu + free, Ai.Enabled ? "Test again" : null,
+                       () => { testDeclined = false; ShowSettingsPage(); _ = RunTestAsync(); });
     }
 
-    /// <summary>Fills the Speed section for the current state: no AI, testing, no test yet, or the two choices.</summary>
+    /// <summary>Fills the speed part of Settings: More accurate / Faster with this PC's times (or why there are none).</summary>
     void RefreshSpeed()
     {
         speedPanel.Children.Clear();
-        speedPanel.Children.Add(Section("Speed"));
         if (!Ai.Enabled)
         {
             bool installed = Ai.ServerExe != null && Ai.Models.Any(Ai.HasModel);
-            speedPanel.Children.Add(Para(installed
-                ? "The AI is turned off (Advanced settings), so pictures and handwriting are read by the quick built-in reader: fast, less accurate."
-                : "The AI is not set up, so pictures and handwriting are read by the quick built-in reader: fast, less accurate. \"Set up AI\" downloads it once (about 3 GB)."));
+            speedPanel.Children.Add(Para((installed ? "The AI is off" : "The AI is not set up") +
+                ": pictures and handwriting are read by the quick built-in reader (fast, less accurate)."));
             return;
         }
+
+        var s = testing ? null : PcCheck.ForCurrentAi(Settings.PcTest);
+        bool describe = Settings.Describe;                     // the times follow the user's own settings
+        double fast = 0, acc = 0;
+        if (s != null) (fast, acc) = PcCheck.Estimate(s, describe);
+        string Shown(double seconds) => testing ? "…" : s == null ? "" : "about " + PcCheck.Time(seconds);
+        bool? recommendAccurate = s == null ? null : PcCheck.RecommendAccurate(s, describe);
+        void Pick(bool accurate) { Settings.HandwritingAi = accurate; Settings.PcSetupDone = true; RefreshSpeed(); }
+
+        speedPanel.Children.Add(Choice("More accurate", "AI reads handwriting", Shown(acc),
+            recommendAccurate == true, Settings.HandwritingAi, () => Pick(true)));
+        speedPanel.Children.Add(Choice("Faster", "Quick reading of handwriting", Shown(fast),
+            recommendAccurate == false, !Settings.HandwritingAi, () => Pick(false)));
+
         if (testing)
         {
-            speedPanel.Children.Add(Para("Testing how fast the AI is on this PC (about 30-90 seconds with a graphics card, a few minutes without)…"));
-            testStatus = Para("Starting…");
-            speedPanel.Children.Add(testStatus);
-            speedPanel.Children.Add(LineWithButton("", "Cancel", () => testCts?.Cancel()));
+            testStatus = Para("Testing the AI's speed…");
+            speedPanel.Children.Add(LineWithButton(testStatus, "Cancel", () => { testDeclined = true; testCts?.Cancel(); }));
             return;
         }
-        var s = PcCheck.Load(Settings.PcTest);
         if (testProblem != null) speedPanel.Children.Add(Para(testProblem, true));
         if (s == null)
         {
-            speedPanel.Children.Add(LineWithButton("A short test (about 30-90 seconds) shows the times on this PC and recommends Faster or More accurate.",
-                                                 "Test this PC", () => _ = RunTestAsync()));
+            speedPanel.Children.Add(LineWithButton(Para("Test this PC to see the times."), "Test this PC",
+                () => { testDeclined = false; _ = RunTestAsync(); }));
             return;
         }
-
-        bool describe = Settings.Describe;                     // the times follow the user's own settings
-        var (fast, acc) = PcCheck.Estimate(s, describe);
-        var (otherFast, otherAcc) = PcCheck.Estimate(s, !describe);
-        bool recAcc = PcCheck.RecommendAccurate(s, describe);
-        speedPanel.Children.Add(Choice("Faster", WithTimes(("About ", false), (PcCheck.Time(fast) + "*", true), (". Handwriting is read by the quick built-in reader.", false)),
-            !recAcc, () => !Settings.HandwritingAi, () => { Settings.HandwritingAi = false; Settings.PcSetupDone = true; ShowSettingsPage(); }));
-        speedPanel.Children.Add(Choice("More accurate", WithTimes(("About ", false), (PcCheck.Time(acc) + "*", true), (". Handwriting is read by the AI.", false)),
-            recAcc, () => Settings.HandwritingAi, () => { Settings.HandwritingAi = true; Settings.PcSetupDone = true; ShowSettingsPage(); }));
-        var note = WithTimes(($"*For a typical {PcCheck.Pages}-page PDF with {PcCheck.Pictures} pictures and some handwriting" +
-                              (describe ? ", including \"Describe layout and pictures\" (on). Without it: Faster about "
-                                        : ". With \"Describe layout and pictures\" on: Faster about "), false),
-                             (PcCheck.Time(otherFast), true), (", More accurate about ", false), (PcCheck.Time(otherAcc), true), (".", false));
-        note.Margin = new Thickness(0, 6, 0, 0);
-        speedPanel.Children.Add(note);
+        var example = new StackPanel { Orientation = Orientation.Horizontal };
+        example.Children.Add(new TextBlock { Text = $"Example: {PcCheck.Pages}-page PDF with {PcCheck.Pictures} pictures", FontSize = 12, Foreground = Sub });
+        example.Children.Add(Info("With a little handwriting. Your own files can take more or less time: while converting, " +
+                                  "the time left counts your file's real pictures."));
+        speedPanel.Children.Add(example);
         if (s.Device != "graphics card")
-            speedPanel.Children.Add(Para("The AI runs on the processor on this PC (the graphics card couldn't be used), so pictures are slow.", true));
+            speedPanel.Children.Add(Para("The AI runs on the processor on this PC, so pictures are slow.", true));
         if (!s.Readable)
             speedPanel.Children.Add(Para("The AI's test answer looked wrong. If results look odd, turn off the AI in Advanced settings.", true));
         if (fast > 300)
-            speedPanel.Children.Add(Para("Tip: for the fastest conversions on this PC, turn off the AI in Advanced settings (less accurate)."));
-        speedPanel.Children.Add(LineWithButton($"AI: {Ai.ModelName} on the {s.Device} · tested {s.When.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}.",
-                                             "Test again", () => _ = RunTestAsync()));
+            speedPanel.Children.Add(Para("Tip: turning off the AI in Advanced settings is much faster (less accurate)."));
     }
 
-    /// <summary>A round choice (only one can be on), with "Recommended for this PC" next to the title when it is.</summary>
-    /// <summary>Grey text where the time estimates are in the accent blue (the same blue for every time).</summary>
-    TextBlock WithTimes(params (string text, bool time)[] parts)
+    /// <summary>One choice in a box (only one is on): title, one short line, "Recommended for this PC", and the time.</summary>
+    UIElement Choice(string title, string line, string time, bool recommended, bool on, Action pick)
     {
-        var t = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        foreach (var (text, time) in parts)
-            t.Inlines.Add(time ? new System.Windows.Documents.Run(text) { Foreground = Accent } : new System.Windows.Documents.Run(text));
-        return t;
-    }
-
-    UIElement Choice(string title, TextBlock explanation, bool recommended, Func<bool> isOn, Action pick)
-    {
-        bool on = isOn();
         var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = AccentFg, Visibility = on ? Visibility.Visible : Visibility.Hidden,
                                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var ring = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Child = dot,
                                 Background = on ? Accent : Brushes.Transparent, BorderBrush = on ? Accent : Sub,
-                                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
-        var head = new TextBlock { FontSize = 13, Foreground = Fg };
-        head.Inlines.Add(new System.Windows.Documents.Run(title));
-        if (recommended) head.Inlines.Add(new System.Windows.Documents.Run("   Recommended for this PC") { Foreground = Accent, FontSize = 12, FontWeight = FontWeights.SemiBold });
+                                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         var texts = new StackPanel();
-        texts.Children.Add(head);
-        texts.Children.Add(explanation);
-        var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 6, 0, 6), Cursor = Cursors.Hand };
+        texts.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = Fg });
+        texts.Children.Add(new TextBlock { Text = line, FontSize = 12, Foreground = Sub });
+        if (recommended) texts.Children.Add(new TextBlock { Text = "Recommended for this PC", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = AccentText });
+        var right = new TextBlock { Text = time, FontSize = 13, Foreground = AccentText, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(texts, 1);
+        Grid.SetColumn(right, 2);
         row.Children.Add(ring);
         row.Children.Add(texts);
-        row.MouseEnter += (_, _) => { if (!on) ring.Background = Hover; };
-        row.MouseLeave += (_, _) => { if (!on) ring.Background = Brushes.Transparent; };
-        row.MouseLeftButtonUp += (_, _) => { if (!on) pick(); };
-        return row;
+        row.Children.Add(right);
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(on ? 2 : 1), BorderBrush = on ? Accent : Line,
+            Padding = on ? new Thickness(10, 7, 10, 7) : new Thickness(11, 8, 11, 8), Margin = new Thickness(0, 0, 0, 6),
+            Background = Card, Child = row, Cursor = Cursors.Hand
+        };
+        box.MouseEnter += (_, _) => { if (!on) box.Background = Hover; };
+        box.MouseLeave += (_, _) => box.Background = Card;
+        box.MouseLeftButtonUp += (_, _) => { if (!on) pick(); };
+        return box;
     }
 
     async Task RunTestAsync()
@@ -467,7 +478,8 @@ partial class SettingsWindow
         if (!testHooked)
         {
             testHooked = true;
-            Closed += (_, _) => { testCts?.Cancel(); Ai.Stop(); };
+            // only while the test runs: afterwards the AI may already be working for a conversion
+            Closed += (_, _) => { if (testing) { testCts?.Cancel(); Ai.Stop(); } };
         }
         testing = true;
         testProblem = null;
@@ -481,7 +493,7 @@ partial class SettingsWindow
             var page = PcCheck.SamplePage();
             var say = new Progress<string>(t => Dispatcher.BeginInvoke(() => { if (testStatus != null) testStatus.Text = t; }));
             var result = await PcCheck.TestAsync(pictures, notes, page, say, testCts.Token);
-            Settings.PcTest = PcCheck.Save(result);
+            Settings.PcTest = PcCheck.Save(Settings.PcTest, result);
             if (!Settings.PcSetupDone)                         // first time: pick the recommended one for the user
             {
                 Settings.HandwritingAi = PcCheck.RecommendAccurate(result, Settings.Describe);
@@ -499,6 +511,7 @@ partial class SettingsWindow
             testing = false;
             Ai.Stop();                                         // the AI only runs while it is needed
         }
-        if (IsVisible) ShowSettingsPage();                     // also updates the handwriting tick in Advanced
+        if (!IsVisible) return;
+        if (onAdvancedPage) ShowAdvancedPage(); else ShowSettingsPage();
     }
 }

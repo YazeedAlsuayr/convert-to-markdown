@@ -17,8 +17,8 @@ namespace ConvertToMarkdown;
 
 class SetupWindow : Window
 {
-    readonly bool dark = MainWindow.IsDarkMode();
-    Brush Fg, Sub, Head, Line, Card, BtnBg, BtnHover, BtnPress, BtnEdge, Accent, AccentFg, AccentSoft, Hover, Solid, Track, Bar, Green, Orange;
+    bool dark = MainWindow.IsDarkMode();
+    Brush Fg, Sub, Head, Line, Card, BtnBg, BtnHover, BtnPress, BtnEdge, Accent, AccentText, AccentFg, AccentSoft, Hover, Solid, Track, Bar, Green, Orange, Danger, Glass;
     static readonly FontFamily Ui = new("Segoe UI Variable Text, Segoe UI");
     static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
@@ -79,7 +79,8 @@ class SetupWindow : Window
             if (installing) { cts?.Cancel(); }
             Ai.Stop();
         };
-        ShowWelcome();
+        if (firstRun) ShowModel();               // Store version: one screen, welcome and choice together
+        else ShowWelcome();
     }
 
     // ======================= pages =======================
@@ -93,22 +94,34 @@ class SetupWindow : Window
         page.Children.Add(Paragraph("Turns PDFs, Word, PowerPoint, Excel files and pictures into Markdown: typed text, tables, highlights, " +
                                     "your handwritten notes, and the text inside pictures and screenshots."));
         page.Children.Add(Paragraph("Everything runs on this PC. Your files are never uploaded."));
-        if (firstRun) { }
-        else if (!Installer.CanInstallFromHere)
+        if (!Installer.CanInstallFromHere)
             page.Children.Add(Paragraph("This is the quick test build. To install, run \"Convert to Markdown Setup.exe\" from the App folder made by Build.cmd.", true));
         else if (Installer.IsInstalled)
             page.Children.Add(Paragraph("Convert to Markdown is already installed. Setup will update it and keep your settings.", true));
-        footNote.Text = firstRun ? "Step 1 of 2" : "Step 1 of 3";
-        Buttons((firstRun ? "Skip" : "Cancel", firstRun ? (Action)SkipWelcome : Close, false), ("Next", ShowModel, true));
-        if (!firstRun && !Installer.CanInstallFromHere) buttons.Children.RemoveAt(1);
+        footNote.Text = "Step 1 of 3";
+        Buttons(("Cancel", Close, false), ("Next", ShowModel, true));
+        if (!Installer.CanInstallFromHere) buttons.Children.RemoveAt(1);
     }
 
+    /// <summary>The AI choice. Short lines only (longer explanations behind ⓘ), like Settings.</summary>
     void ShowModel()
     {
         Clear();
-        page.Children.Add(Heading("Choose the AI"));
-        page.Children.Add(Paragraph("The AI reads the text in pictures, screenshots and handwriting, and can describe pages. " +
-                                    "It runs on your graphics card, offline, and is downloaded once. You can change this later in Settings."));
+        if (firstRun)
+        {
+            var logo = new Image { Source = MainWindow.LoadLogo(64), Width = 44, Height = 44, Margin = new Thickness(0, 0, 12, 0) };
+            RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+            var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            names.Children.Add(new TextBlock { Text = "Convert to Markdown", FontSize = 20, FontWeight = FontWeights.SemiBold });
+            names.Children.Add(new TextBlock { Text = "Runs on this PC. Your files are never uploaded.", FontSize = 12, Foreground = Sub });
+            var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+            top.Children.Add(logo);
+            top.Children.Add(names);
+            page.Children.Add(top);
+        }
+        else page.Children.Add(Heading("Choose the AI"));
+        page.Children.Add(Paragraph("AI for pictures and handwriting"));
+
         // the AI suggested for this PC (Gemma 4 on a graphics card with 6 GB or more, Qwen otherwise) is chosen at first;
         // an AI that is already downloaded stays chosen, so nobody is pushed into a new download
         if (pc == null)
@@ -118,31 +131,27 @@ class SetupWindow : Window
             model = already?.Id ?? PcCheck.SuggestedModel(pc);
         }
         string suggested = PcCheck.SuggestedModel(pc);
-        (string, Brush)[] Tags(string id, (string, Brush) extra) =>
-            id == suggested ? new[] { ("Recommended for this PC", Accent), extra } : new[] { extra };
-        string gemmaNote = pc.GpuGb > 0.5 && pc.GpuGb < 6
-            ? $" Your graphics card has {pc.GpuGb:0} GB: Gemma 4 needs 6 GB or more, so it would be slow on this PC."
-            : pc.GpuGb <= 0.5 ? " Without a graphics card it is slow." : "";
-        page.Children.Add(ModelCard("gemma", "Gemma 4", Tags("gemma", ("Best on 6 GB+ cards", Green)),
-            "About 5.2 GB. On a graphics card with 6 GB or more it is about 15% faster and reads handwriting and small text better." + gemmaNote));
-        page.Children.Add(ModelCard("qwen", "Qwen3-VL 4B", Tags("qwen", ("Smaller", Green)),
-            "About 3 GB. Runs well on smaller graphics cards (4 GB). Adds the fewest extra words; best page descriptions."));
-        page.Children.Add(ModelCard("none", "No AI", new[] { ("Fastest", Green) },
-            "Nothing to download. A quick built-in reader reads the text in pictures and handwriting (less accurate). Typed text works the same."));
+        string Size(string id) => Ai.Find(id) is var a && HasModelHere(a) ? "Downloaded" : a.Size.Replace("about ", "");
+        string slow = pc.GpuGb >= 6 ? null
+                    : pc.GpuGb > 0.5 ? $"Slow on this PC: needs a 6 GB graphics card (yours has {pc.GpuGb:0} GB)."
+                    : "Slow without a graphics card.";
+        page.Children.Add(ModelCard("gemma", "Gemma 4", Size("gemma"), suggested == "gemma",
+            "On graphics cards with 6 GB or more it is about 15% faster than Qwen and reads handwriting and small text better.", slow));
+        page.Children.Add(ModelCard("qwen", "Qwen3-VL 4B", Size("qwen"), suggested == "qwen",
+            "Smaller download, runs on smaller graphics cards (4 GB), adds the fewest extra words."));
+        page.Children.Add(ModelCard("none", "No AI", "0 GB", false,
+            "A quick built-in reader reads pictures and handwriting (less accurate). Typed text works the same."));
         if (model != "none")
         {
-            page.Children.Add(Tick("Describe layout and pictures",
-                "Adds a Description section to each page: how it is laid out and what each picture shows.",
-                () => describe, v => describe = v, "About twice as slow."));
+            page.Children.Add(Tick("Describe layout and pictures", "", () => describe, v => describe = v, "About twice as slow.",
+                info: "Adds a Description section to each page: how it is laid out and what each picture shows."));
             page.Children.Add(FolderRow());
         }
         if (firstRun)
         {
             var m = Ai.Find(model);
-            footNote.Text = m == null ? "Step 2 of 2 · nothing to download"
-                          : HasModelHere(m) ? "Step 2 of 2 · already downloaded"
-                          : $"Step 2 of 2 · download {m.Size.Replace("about ", "")}";
-            Buttons(("Back", ShowWelcome, false), (m != null && !HasModelHere(m) ? "Download" : "Start", () => _ = InstallAsync(), true));
+            footNote.Text = "Change any time in Settings";
+            Buttons(("Skip", SkipWelcome, false), (m != null && !HasModelHere(m) ? "Download" : "Start", () => _ = InstallAsync(), true));
         }
         else
         {
@@ -151,7 +160,7 @@ class SetupWindow : Window
         }
     }
 
-    /// <summary>"AI files will be saved in: folder · needs 3 GB · 27 GB free · Change…"</summary>
+    /// <summary>The AI files folder: path, free space, Change…</summary>
     UIElement FolderRow()
     {
         var m = Ai.Find(model);
@@ -161,23 +170,21 @@ class SetupWindow : Window
         try { drive = Path.GetPathRoot(Path.GetFullPath(aiFolder)); free = new DriveInfo(drive).AvailableFreeSpace; } catch { }
         bool here = HasModelHere(m);
         double needGb = m?.Id == "gemma" ? 5.2 : 3.0;
-        string freeText = $"{Ai.Gb(free)} free on {drive.TrimEnd('\\')}";
-        string info = here ? $"{m.Name} is already in this folder: nothing to download  ·  {freeText}"
-                           : $"Needs about {needGb:0.#} GB  ·  {freeText}";
 
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var texts = new StackPanel { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        texts.Children.Add(new TextBlock { Text = "AI files will be saved in:", FontSize = 13 });
-        texts.Children.Add(new TextBlock { Text = aiFolder, FontSize = 12, Foreground = Fg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
-        texts.Children.Add(new TextBlock { Text = info, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        texts.Children.Add(new TextBlock { Text = aiFolder, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap });
+        var freeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        freeRow.Children.Add(new TextBlock { Text = $"{Ai.Gb(free)} free on {drive.TrimEnd('\\')}", FontSize = 12, Foreground = Sub });
+        freeRow.Children.Add(SettingsWindow.InfoGlyph("The AI files are saved in this folder. In a folder you choose they stay on your PC " +
+                                                      "if you uninstall the app; in the app's own folder they are removed with it.", Sub));
+        texts.Children.Add(freeRow);
         row.Children.Add(texts);
         var change = MakeButton("Change…", () =>
         {
-            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for the AI files" };
-            if (Directory.Exists(aiFolder)) dlg.InitialDirectory = aiFolder;
-            if (dlg.ShowDialog(this) == true) { aiFolder = dlg.FolderName; ShowModel(); }
+            if (SettingsWindow.PickAiFolder(this, aiFolder) is { } folder) { aiFolder = folder; ShowModel(); }
         }, false);
         change.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(change, 1);
@@ -185,9 +192,6 @@ class SetupWindow : Window
         panel.Children.Add(row);
         if (!here && free > 0 && free < (long)((needGb + 0.5) * 1e9))
             panel.Children.Add(Paragraph($"Not enough free space on {drive.TrimEnd('\\')}. Free some space, or choose another folder.", true));
-        else if (!string.Equals(Path.GetFullPath(aiFolder).TrimEnd('\\'), Path.GetFullPath(Ai.DefaultModelDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-            panel.Children.Add(new TextBlock { Text = "Files in a folder you choose stay on your PC if you uninstall the app.", FontSize = 12, Foreground = Sub,
-                                               TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
         return panel;
     }
 
@@ -307,13 +311,9 @@ class SetupWindow : Window
     void ShowDone(bool installed, string problem)
     {
         Clear();
-        page.Children.Add(Heading(installed ? "Convert to Markdown is ready" : "Setup did not finish"));
+        page.Children.Add(Heading(!installed ? "Setup did not finish" : firstRun ? "Ready" : "Convert to Markdown is ready"));
         if (installed && firstRun)
-        {
-            page.Children.Add(Paragraph("Right-click a PDF, Word, PowerPoint or Excel file, or a picture → Convert to Markdown. The .md file appears next to it."));
-            page.Children.Add(Paragraph("Several files at once: select them all, then right-click."));
-            page.Children.Add(Paragraph("To change the AI later, open Convert to Markdown from the Start menu."));
-        }
+            page.Children.Add(Paragraph("Right-click a file, then Convert to Markdown."));
         else if (installed)
         {
             if (topMenu && problem == null)
@@ -326,11 +326,9 @@ class SetupWindow : Window
         }
         if (problem != null) page.Children.Add(Paragraph(problem, true));
         footNote.Text = "";
-        if (installed && firstRun && Ai.Enabled)
-            // the AI is ready: test this PC's speed and pick Faster or More accurate
-            Buttons(("Finish", Close, false), ("Set up for this PC", () => OpenSettingsHere(true), true));
-        else if (installed && firstRun)
-            Buttons(("Open Settings", () => OpenSettingsHere(false), false), ("Finish", Close, true));
+        if (installed && firstRun)
+            // Settings tests this PC's speed by itself when it opens (and picks Faster or More accurate)
+            Buttons(("Open Settings", () => OpenSettingsHere(Ai.Enabled), false), ("Finish", Close, true));
         else if (installed)
             Buttons(("Open Settings", () => { try { Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); } catch { } Close(); }, false),
                     ("Finish", Close, true));
@@ -371,41 +369,39 @@ class SetupWindow : Window
         foreach (var (text, click, primary) in list) buttons.Children.Add(MakeButton(text, click, primary));
     }
 
-    /// <summary>A choice card for one AI option, with coloured tags like "Recommended" and "Faster".</summary>
-    UIElement ModelCard(string id, string name, (string text, Brush color)[] tags, string text)
+    /// <summary>One AI choice in a box, like the speed choices in Settings: name ⓘ, "Recommended for this PC", size.</summary>
+    UIElement ModelCard(string id, string name, string size, bool recommended, string info, string warning = null)
     {
         bool selected = model == id;
-        var m = Ai.Find(id);
-        if (HasModelHere(m)) text = "Already downloaded. " + text;
 
         var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = AccentFg, Visibility = selected ? Visibility.Visible : Visibility.Hidden };
-        var ring = new Grid { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
+        var ring = new Grid { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         ring.Children.Add(new System.Windows.Shapes.Ellipse { Fill = selected ? Accent : Brushes.Transparent, Stroke = selected ? Accent : Sub, StrokeThickness = 1 });
         ring.Children.Add(dot);
 
-        var titleRow = new WrapPanel();
-        titleRow.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
-        foreach (var (t, color) in tags)
-            titleRow.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(0, 0, 6, 0),
-                BorderBrush = color, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = t, FontSize = 11, Foreground = color }
-            });
-        var texts = new StackPanel();
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        titleRow.Children.Add(new TextBlock { Text = name, FontSize = 14 });
+        titleRow.Children.Add(SettingsWindow.InfoGlyph(info, Sub));
         texts.Children.Add(titleRow);
-        texts.Children.Add(new TextBlock { Text = text, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        if (recommended) texts.Children.Add(new TextBlock { Text = "Recommended for this PC", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = AccentText });
+        if (warning != null) texts.Children.Add(new TextBlock { Text = warning, FontSize = 12, Foreground = Orange, TextWrapping = TextWrapping.Wrap });
+        var right = new TextBlock { Text = size, FontSize = 12, Foreground = Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
 
-        var grid = new Grid();
+        var grid = new Grid { MinHeight = 32 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(texts, 1);
+        Grid.SetColumn(right, 2);
         grid.Children.Add(ring);
         grid.Children.Add(texts);
+        grid.Children.Add(right);
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 8),
+            CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 0, 6),
+            Padding = selected ? new Thickness(11, 7, 11, 7) : new Thickness(12, 8, 12, 8),
             BorderThickness = new Thickness(selected ? 2 : 1), BorderBrush = selected ? Accent : Line,
             Background = selected ? AccentSoft : Card, Cursor = Cursors.Hand, Child = grid
         };
@@ -415,7 +411,7 @@ class SetupWindow : Window
         return card;
     }
 
-    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null)
+    UIElement Tick(string text, string explanation, Func<bool> get, Action<bool> set, string costWarning = null, string info = null)
     {
         var glyph = new TextBlock { Text = "", FontFamily = Icons, FontSize = 12, Foreground = AccentFg, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var box = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = glyph, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 12, 0) };
@@ -428,13 +424,16 @@ class SetupWindow : Window
         }
         Show();
         var texts = new StackPanel();
-        texts.Children.Add(new TextBlock { Text = text, FontSize = 13 });
+        var head = new StackPanel { Orientation = Orientation.Horizontal };
+        head.Children.Add(new TextBlock { Text = text, FontSize = 13 });
+        if (info != null) head.Children.Add(SettingsWindow.InfoGlyph(info, Sub));
+        texts.Children.Add(head);
         var expl = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        expl.Inlines.Add(new System.Windows.Documents.Run(explanation));
+        if (explanation.Length > 0) expl.Inlines.Add(new System.Windows.Documents.Run(explanation + " "));
         if (costWarning != null)                       // the time cost, in red so it's easy to spot
-            expl.Inlines.Add(new System.Windows.Documents.Run(" " + costWarning)
+            expl.Inlines.Add(new System.Windows.Documents.Run(costWarning)
             {
-                Foreground = new SolidColorBrush(dark ? Color.FromRgb(0xFF, 0x99, 0xA4) : Color.FromRgb(0xC4, 0x2B, 0x1C))
+                Foreground = Danger
             });
         texts.Children.Add(expl);
         var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 8, 0, 4), Cursor = Cursors.Hand };
@@ -498,24 +497,27 @@ class SetupWindow : Window
 
     static SolidColorBrush C(byte a, byte r, byte g, byte b) => new(Color.FromArgb(a, r, g, b));
 
+    void UseTheme(bool isDark) => MainWindow.Recolor(this, () => { dark = isDark; MakeBrushes(); });
+
     void MakeBrushes()
     {
+        Danger = dark ? C(255, 0xFF, 0x99, 0xA4) : C(255, 0xC4, 0x2B, 0x1C);
         if (dark)
         {
             Fg = C(255, 255, 255, 255); Sub = C(255, 0xC5, 0xC5, 0xC5);
-            Head = C(0x1F, 255, 255, 255); Line = C(0x26, 255, 255, 255); Card = C(0x0A, 255, 255, 255);
+            Head = C(0x1F, 255, 255, 255); Line = C(0x26, 255, 255, 255); Card = C(0x0D, 255, 255, 255);
             BtnBg = C(0x0F, 255, 255, 255); BtnHover = C(0x15, 255, 255, 255); BtnPress = C(0x08, 255, 255, 255); BtnEdge = C(0x18, 255, 255, 255);
-            Accent = C(255, 0x4C, 0xC2, 0xFF); AccentFg = C(255, 0, 0, 0); AccentSoft = C(0x1A, 0x4C, 0xC2, 0xFF);
-            Hover = C(0x15, 255, 255, 255); Solid = C(255, 0x20, 0x20, 0x20); Track = C(0x66, 0, 0, 0);
+            Accent = C(255, 0x2A, 0x78, 0xD6); AccentText = C(255, 0x6C, 0xA8, 0xF0); AccentFg = C(255, 255, 255, 255); AccentSoft = C(0x1A, 0x2A, 0x78, 0xD6);
+            Hover = C(0x15, 255, 255, 255); Solid = C(255, 0x20, 0x20, 0x20); Glass = C(0xCC, 0x20, 0x20, 0x20); Track = C(0x66, 0, 0, 0);
             Green = C(255, 0x6C, 0xCB, 0x5F); Orange = C(255, 0xFC, 0xA5, 0x4B);
         }
         else
         {
             Fg = C(255, 0x1B, 0x1B, 0x1B); Sub = C(255, 0x5C, 0x5C, 0x5C);
-            Head = C(0x99, 255, 255, 255); Line = C(0x1A, 0, 0, 0); Card = C(0x80, 255, 255, 255);
+            Head = C(0x99, 255, 255, 255); Line = C(0x1A, 0, 0, 0); Card = C(0xB3, 255, 255, 255);
             BtnBg = C(0xB3, 255, 255, 255); BtnHover = C(0x80, 0xF9, 0xF9, 0xF9); BtnPress = C(0x4D, 0xF9, 0xF9, 0xF9); BtnEdge = C(0x29, 0, 0, 0);
-            Accent = C(255, 0x00, 0x5F, 0xB8); AccentFg = C(255, 255, 255, 255); AccentSoft = C(0x14, 0x00, 0x5F, 0xB8);
-            Hover = C(0x0F, 0, 0, 0); Solid = C(255, 0xF3, 0xF3, 0xF3); Track = C(0x1A, 0, 0, 0);
+            Accent = C(255, 0x2A, 0x78, 0xD6); AccentText = C(255, 0x1F, 0x66, 0xBD); AccentFg = C(255, 255, 255, 255); AccentSoft = C(0x14, 0x2A, 0x78, 0xD6);
+            Hover = C(0x0F, 0, 0, 0); Solid = C(255, 0xF3, 0xF3, 0xF3); Glass = C(0xCC, 0xF3, 0xF3, 0xF3); Track = C(0x1A, 0, 0, 0);
             Green = C(255, 0x0F, 0x7B, 0x0F); Orange = C(255, 0xC2, 0x5B, 0x00);
         }
         Bar = C(255, 0x06, 0xB0, 0x25);
@@ -529,6 +531,7 @@ class SetupWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        MainWindow.FollowTheme(this, () => dark, UseTheme);
         try
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -546,7 +549,7 @@ class SetupWindow : Window
                 if (DwmSetWindowAttribute(hwnd, 38, ref v, 4) == 0)
                 {
                     HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
-                    Background = Brushes.Transparent;
+                    Background = Glass;            // mostly the window color, a little of what is behind
                 }
             }
         }

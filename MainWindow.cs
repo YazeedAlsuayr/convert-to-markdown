@@ -17,8 +17,8 @@ namespace ConvertToMarkdown;
 class MainWindow : Window
 {
     // ---- colours (Windows 11 Fluent values) ----
-    readonly bool dark = IsDarkMode();
-    Brush Fg, Sub, Err, Head, Line, Track, TrackEdge, Bar, BtnBg, BtnHover, BtnPress, BtnEdge, Solid;
+    bool dark = IsDarkMode();
+    Brush Fg, Sub, Err, Head, Line, Track, TrackEdge, Bar, BtnBg, BtnHover, BtnPress, BtnEdge, Solid, Glass;
 
     // ---- parts that change ----
     readonly Image bigLogo = new();
@@ -66,7 +66,9 @@ class MainWindow : Window
 
         Content = Build();
         ticker.Tick += (_, _) => Tick();
-        Program.FilesArrived += () => Dispatcher.BeginInvoke(new Action(OnFilesArrived));
+        Action arrived = () => Dispatcher.BeginInvoke(new Action(OnFilesArrived));
+        Program.FilesArrived += arrived;
+        Closed += (_, _) => Program.FilesArrived -= arrived;
         Loaded += (_, _) => StartWork();
         // When opened from Settings, Windows can lose the first drawing of the see-through window:
         // redraw everything once it is on screen.
@@ -75,7 +77,7 @@ class MainWindow : Window
             Activate();                     // come to the front when started from the right-click menu
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Repaint(this)));
         };
-        Closing += (_, _) => { cts.Cancel(); Ai.Stop(); };
+        Closing += (_, _) => { if (handingOver) return; cts.Cancel(); Ai.Stop(); };
     }
 
     // ================= layout =================
@@ -407,9 +409,23 @@ class MainWindow : Window
         {
             // like Windows file copy: show "complete" for a moment, then close by itself
             countdown = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            countdown.Tick += (_, _) => { countdown.Stop(); Close(); };
+            bool backToSettings = Program.BackToSettings && done.Count == 1 && done[0] == "AI";
+            countdown.Tick += (_, _) => { countdown.Stop(); if (backToSettings) ReturnToSettings(); else Close(); };
             countdown.Start();
         }
+    }
+
+    bool handingOver;                                 // Settings takes over: closing this window must not stop its AI
+
+    /// <summary>After an AI download started from Settings: open Settings again (it then tests the new AI's speed).</summary>
+    void ReturnToSettings()
+    {
+        Program.BackToSettings = false;
+        handingOver = true;
+        var w = new SettingsWindow();
+        Application.Current.MainWindow = w;
+        w.ContentRendered += (_, _) => Close();      // close this one only once Settings is drawn
+        w.Show();
     }
 
     void Cancel()
@@ -452,13 +468,55 @@ class MainWindow : Window
             if (glass)
             {
                 HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
-                Background = Brushes.Transparent;
+                Background = Glass;            // mostly the window color, a little of what is behind
             }
         }
         catch (Exception ex)
         {
             Log.Write("window effects not applied: " + ex.Message);
         }
+        FollowTheme(this, () => dark, UseTheme);
+    }
+
+    void UseTheme(bool isDark) => Recolor(this, () => { dark = isDark; MakeBrushes(); });
+
+    // ---------------- light / dark while a window is open ----------------
+    /// <summary>Calls <paramref name="use"/> when Windows switches between light and dark while the window is open.</summary>
+    internal static void FollowTheme(Window window, Func<bool> isDark, Action<bool> use)
+    {
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        HwndSource.FromHwnd(hwnd)?.AddHook((IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled) =>
+        {
+            // WM_SETTINGCHANGE "ImmersiveColorSet": the colors in Windows Settings changed
+            if (message == 0x001A && System.Runtime.InteropServices.Marshal.PtrToStringUni(l) == "ImmersiveColorSet")
+                window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    bool now = IsDarkMode();
+                    if (now == isDark()) return;
+                    use(now);
+                    int v = now ? 1 : 0;
+                    DwmSetWindowAttribute(hwnd, 20, ref v, 4);      // the frame and the see-through layer
+                }));
+            return IntPtr.Zero;
+        });
+    }
+
+    /// <summary>
+    /// Makes the window's brushes again and pours the new colors into the old brush objects. Everything already on
+    /// screen uses those objects, so it changes at once and nothing is rebuilt (a download or conversion goes on).
+    /// </summary>
+    internal static void Recolor(Window window, Action makeBrushes)
+    {
+        var fields = window.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                           .Where(f => f.FieldType == typeof(Brush)).ToList();
+        var old = fields.Select(f => f.GetValue(window) as SolidColorBrush).ToList();
+        makeBrushes();
+        for (int i = 0; i < fields.Count; i++)
+            if (old[i] != null && fields[i].GetValue(window) is SolidColorBrush fresh)
+            {
+                old[i].Color = fresh.Color;
+                fields[i].SetValue(window, old[i]);
+            }
     }
 
     internal static bool IsDarkMode()
@@ -483,7 +541,7 @@ class MainWindow : Window
             Track = C(0x66, 0, 0, 0); TrackEdge = C(0x40, 255, 255, 255);
             BtnBg = C(0x0F, 255, 255, 255); BtnHover = C(0x15, 255, 255, 255); BtnPress = C(0x08, 255, 255, 255);
             BtnEdge = C(0x18, 255, 255, 255);
-            Solid = C(255, 0x20, 0x20, 0x20);
+            Solid = C(255, 0x20, 0x20, 0x20); Glass = C(0xCC, 0x20, 0x20, 0x20);
         }
         else
         {
@@ -493,7 +551,7 @@ class MainWindow : Window
             Track = C(0x1A, 0, 0, 0); TrackEdge = C(0x45, 0, 0, 0);
             BtnBg = C(0xB3, 255, 255, 255); BtnHover = C(0x80, 0xF9, 0xF9, 0xF9); BtnPress = C(0x4D, 0xF9, 0xF9, 0xF9);
             BtnEdge = C(0x29, 0, 0, 0);
-            Solid = C(255, 0xF3, 0xF3, 0xF3);
+            Solid = C(255, 0xF3, 0xF3, 0xF3); Glass = C(0xCC, 0xF3, 0xF3, 0xF3);
         }
         Bar = C(255, 0x06, 0xB0, 0x25);                  // Windows file-copy green
     }

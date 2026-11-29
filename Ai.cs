@@ -74,27 +74,26 @@ static class Ai
     public static long ModelBytes => Models.Where(HasModel).Sum(m => new FileInfo(Path.Combine(ModelDir, m.File)).Length + new FileInfo(Path.Combine(ModelDir, m.Vision)).Length);
 
     /// <summary>
-    /// Uses another folder for the AI model files. If the files are already there they are used where they are;
-    /// otherwise the installed ones are moved there (a move, not a copy); with nothing installed, later downloads go
-    /// there. Returns a short note for the window.
+    /// Uses another folder for the AI model files. All AIs stay together: the installed ones the folder doesn't have
+    /// yet are moved there (a move, not a copy); an AI already there is used as it is, and its old copy is left alone.
+    /// With nothing installed, later downloads go there. Returns a short note for the window.
     /// </summary>
     public static async Task<string> UseFolderAsync(string target, IProgress<double> progress, CancellationToken ct)
     {
         target = Path.GetFullPath(target);
         string from = ModelDir;
         string save = SameFolder(target, DefaultModelDir) ? "" : target;
-        if (SameFolder(target, from)) return "The AI files are already in this folder.";
+        if (SameFolder(target, from)) return "";      // nothing to say: the window shows the folder
         Directory.CreateDirectory(target);
-        if (AnyModelIn(target))
-        {
-            Settings.AiFolder = save;
-            return "Found the AI files in this folder: they are used from here.";
-        }
-        var files = Models.Where(m => HasModelIn(from, m)).SelectMany(m => new[] { m.File, m.Vision }).ToList();
+        bool found = AnyModelIn(target);
+        var files = Models.Where(m => HasModelIn(from, m) && !HasModelIn(target, m)).SelectMany(m => new[] { m.File, m.Vision }).ToList();
+        var twice = Models.Where(m => HasModelIn(from, m) && HasModelIn(target, m)).Select(m => m.Name).ToList();
+        string old = twice.Count == 0 ? "" : $" {string.Join(" and ", twice)} {(twice.Count == 1 ? "was" : "were")} already there: " +
+                                             $"the old copy stays in {from} (nothing was deleted).";
         if (files.Count == 0)
         {
             Settings.AiFolder = save;
-            return "AI downloads will be saved in this folder.";
+            return (found ? "Found the AI files in this folder: they are used from here." : "AI downloads will be saved in this folder.") + old;
         }
         long total = files.Sum(f => new FileInfo(Path.Combine(from, f)).Length);
         bool sameDrive = string.Equals(Path.GetPathRoot(target), Path.GetPathRoot(from), StringComparison.OrdinalIgnoreCase);
@@ -135,7 +134,8 @@ static class Ai
         }
         Settings.AiFolder = save;
         Log.Write($"AI files moved from {from} to {target}");
-        return $"Moved the AI files ({Gb(total)}) to this folder.";
+        return (found ? $"This folder already had an AI; your other AI files ({Gb(total)}) were moved there too."
+                      : $"Moved the AI files ({Gb(total)}) to this folder.") + old;
     }
 
     /// <summary>The Store version carries the engine inside its package (Store rules: no downloaded programs).</summary>

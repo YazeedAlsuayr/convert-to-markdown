@@ -13,7 +13,10 @@ preferences, local paths and private test files; it is not on GitHub).
 - **Stage 5 (speed)** is committed and pushed on `dev`.
 - **Stage 6 (error messages)** and **stage 7 (Speed settings, PC speed test, AI files folder, graphics card step-down, instant time left)** are committed and pushed on `dev`.
 - **Stage 8 (compare AI models)** is committed and pushed on `dev` (29 Nov).
-  Next: simpler Settings design (section 7, after stage 8; wait for the owner's yes), then stage 9.
+- **Simpler Settings and setup** (section 7, after stage 8; new blue, background, light/dark switching, AI folder
+  fixes) is committed and pushed on `dev` (29 Nov). The owner tried Settings; a real first start, a real download from
+  Settings and a weak PC are still untested.
+  Then stage 9.
 
 - **Also committed on `dev`:** handwriting fix (no lost notes vs `main`), honest "time left", window closes 1 s
   after success. **Owner decided (27 Nov): keep everything on `dev` until ALL stages (6-9) are done, then merge to `main`.**
@@ -346,14 +349,30 @@ tested. Advanced settings shows "Recommended for this PC" in blue next to the AI
 Ideas not done: picture size chosen per picture; Gemma at normal size on the processor. The owner should check the
 "?" items in `key-handwriting.txt`. Kit is still mostly medical outside the G/H sets.
 
-### After stage 8 — simpler Settings (proposed 29 Nov, not started)
-Owner finds Settings too wordy; he liked the drawing ("very organized"). Plan: remove the "Accurate handwriting
-reading" tick (same as Faster / More accurate); one short line per item, longer explanations on mouse-over; times on
-the right of each choice; "More accurate: AI reads handwriting" / "Faster: quick reading of handwriting"; main page =
-speed, Describe tick, Advanced link, Convert files; Advanced = AI on/off, models, AI files, this PC + Test again.
-Keep red "twice as slow", blue times, blue "Recommended". Word the times as an example ("Example: 20-page PDF with
-10 pictures"). Fix: `Settings.PcTest` does not record which AI was tested, so times stay the old AI's after switching;
-store the model id and test again on switch.
+### After stage 8 — simpler Settings ✅ built 29 Nov (committed and pushed on `dev`)
+Owner found Settings too wordy. Main page: two boxed choices (More accurate "AI reads handwriting" / Faster "Quick
+reading of handwriting", blue time on the right, blue "Recommended for this PC"), one example line, Describe tick with
+red "About twice as slow.", "Advanced settings" link, Convert files, Close. Advanced: AI on/off, AI model, AI files,
+This PC + Test again. Longer explanations are behind ⓘ (mouse-over, `Info()`). The "Accurate handwriting reading"
+tick is gone (it was the same setting as Faster / More accurate); the choices show even without a speed test.
+`Settings.PcTest` keeps one "v4|...|model|hardware" line per AI: each AI is tested once, switching back does not
+test again; only a change of graphics card, processor or RAM does (owner's wish, `PcCheck.ForCurrentAi`). Cancel no longer restarts the test (`testDeclined`). After an AI download started from
+Settings, Settings opens again (`Program.BackToSettings`, `ReturnToSettings`; failure or cancel: as before).
+AI files: one folder for all AIs. Change… moves every AI the chosen folder does not have yet (`Ai.UseFolderAsync`);
+an AI already there is used and its old copy is left (never deleted). The picker (`SettingsWindow.PickAiFolder`, also on the setup screen) is a file window, so
+the AI files are visible; the open folder is used, and picking a file means its folder (owner's wish). Layout checked by drawing the pages
+to pictures without showing a window.
+Setup (Store first start) is one screen now: logo + "never uploaded", three AI boxes (name, size, Recommended, details
+behind ⓘ, visible warning when Gemma would be slow), Describe tick, folder + free space + Change…, Skip / Download.
+Done screen: "Ready", Open Settings (speed test runs there), Finish. The old Setup.exe screens keep their steps (to be
+retired in stage 9). See it with `--preview-setup` (downloads and saves nothing).
+Colors (owner's choice, Settings and setup): fills, borders and dots #2A78D6 with white on it, in both modes; small
+blue text uses `AccentText` (#6CA8F0 dark, #1F66BD light) for readability. The logo and app icon stay #005FB8.
+Light/dark: windows switch while open (`MainWindow.FollowTheme` on WM_SETTINGCHANGE "ImmersiveColorSet";
+`MainWindow.Recolor` pours new colors into the same brush objects, so keep every themed color a `Brush` field). Checked:
+a switched window is pixel-identical to a fresh one (Settings, Advanced, setup); progress window switches and back.
+Background (owner picked sample 2 of 3, 29 Nov): acrylic (`DWMWA_SYSTEMBACKDROP_TYPE` 3) under the window color at
+80% (`Glass` brush), header as its own strip, choice boxes and setup cards on a light `Card` fill.
 
 ### Stage 9 — testing setup and tidy-up (todo)
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;
