@@ -6,6 +6,10 @@ Convert to Markdown uses these parts made by others:
 - llama.cpp (the AI engine, included in the app) - MIT License - https://github.com/ggml-org/llama.cpp
 - PdfPig (reads PDF files) - Apache License 2.0 - https://github.com/UglyToad/PdfPig
 - .NET - MIT License - https://github.com/dotnet/runtime
+- SCOWL English word list (checks handwriting readings) - Copyright 2000-2018 by Kevin Atkinson,
+  free to use with this notice - http://wordlist.aspell.net/ (full notice in Words/README.txt)
+- Medical word list from Medical Subject Headings (MeSH) 2026, courtesy of the U.S. National Library of Medicine
+  - https://www.nlm.nih.gov/mesh/ - Not NLM's most current data; NLM does not endorse this app.
 
 AI models (not included: downloaded from Hugging Face only when the user chooses one):
 - Qwen3-VL 4B by the Qwen team (Alibaba) - Apache License 2.0

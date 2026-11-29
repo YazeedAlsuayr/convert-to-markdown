@@ -30,6 +30,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="markdown.ico" LogicalName="markdown.ico" />
-  </ItemGroup>
+    <!-- word lists for handwriting checks (see Words/README.txt) -->
+    <EmbeddedResource Include="Words\english.txt" LogicalName="english.txt" />
+    <EmbeddedResource Include="Words\medical.txt" LogicalName="medical.txt" />  </ItemGroup>
 
 </Project>

@@ -339,6 +339,7 @@ static class Converter
                 var read = await ReadHandwritingAsync(notesOnPage, vocab, ct);
                 md.Append("\n### Handwriting (pen) - verify\n");
                 bool wroteNote = false;
+                string pageText = null;                       // the page's typed text, for the "possible:" guesses
                 var marks = new List<string>();
                 for (int k = 0; k < notesOnPage.Count; k++)
                 {
@@ -355,8 +356,11 @@ static class Converter
                     if (highlighters.Any(h => h.Overlap(note.Box) > 0.5 * note.Box.Area)) line.Append("  [highlighted]");
                     string near = TextLayer.WordsIn(lines, note.Box, margin: 25, limit: 90);
                     if (near.Length > 0) line.Append($"\n  - next to: \"{near}\"");
-                    var sug = text.StartsWith("(") ? new List<string>() : vocab.Suggestions(text);
+                    var misspelled = new List<string>();
+                    var sug = text.StartsWith("(") ? new List<string>()
+                            : vocab.Suggestions(text, TextLayer.WordsIn(lines, note.Box, margin: 60, limit: 400), pageText ??= string.Join(" ", lines.Select(l => l.Text)), misspelled);
                     if (sug.Count > 0) line.Append("\n  - possible: " + string.Join("; ", sug));
+                    if (misspelled.Count > 0) line.Append("\n  - maybe misspelled: " + string.Join(", ", misspelled));
                     md.Append(wroteNote ? "" : "\n").Append(line).Append('\n');
                     wroteNote = true;
                 }
