@@ -3,7 +3,7 @@ rem Quick test: drag a PDF (or Word, PowerPoint, Excel, picture) onto this file.
 rem It builds the code in this folder and converts that file with it. No file = Settings window.
 rem The build messages are also saved in test-build.log.
 cd /d "%~dp0"
-dotnet --list-sdks 2>nul | findstr /r "^8\. ^9\. ^1[0-9]\." >nul
+dotnet --list-sdks 2>nul | findstr /r "^1[0-9]." >nul
 if errorlevel 1 goto nosdk
 taskkill /im ConvertToMarkdown.exe /f >nul 2>&1
 echo Building the app - the first time takes about a minute...
@@ -28,10 +28,10 @@ exit /b 1
 
 :nosdk
 echo.
-echo The .NET 8 SDK is not installed, so the app cannot be built.
-echo Install it from: https://dotnet.microsoft.com/download/dotnet/8.0
-echo Choose "SDK 8.0" - Windows x64 installer. Then run this again.
+echo The .NET 10 SDK is not installed, so the app cannot be built.
+echo Install it from: https://dotnet.microsoft.com/download/dotnet/10.0
+echo Choose "SDK 10.0" - Windows x64 installer. Then run this again.
 echo.
-start "" "https://dotnet.microsoft.com/download/dotnet/8.0"
+start "" "https://dotnet.microsoft.com/download/dotnet/10.0"
 pause
 exit /b 1

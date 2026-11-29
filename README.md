@@ -35,7 +35,7 @@ the app suggests the best one for your PC:
 ## Install
 
 - **Microsoft Store:** [Get it from the Microsoft Store](https://apps.microsoft.com/detail/9PGF0LSJNXQ4)
-- **From source (for developers):** install the [.NET SDK](https://dotnet.microsoft.com/download) (8 or newer).
+- **From source (for developers):** install the [.NET SDK](https://dotnet.microsoft.com/download) (10 or newer).
   `dotnet run -c Release` in the project folder opens the app; dragging files onto `Test.cmd` converts them.
 
 ## Privacy
