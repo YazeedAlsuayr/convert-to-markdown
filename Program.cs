@@ -10,14 +10,22 @@ namespace ConvertToMarkdown;
 
 static class Program
 {
-    const string MutexName = @"Local\ConvertToMarkdown.Single";
-    const string PipeName = "ConvertToMarkdown.Pipe";
+    // a test copy has its own names, so it never hands files to the installed app (or takes its files)
+    static string MutexName => @"Local\ConvertToMarkdown.Single" + (IsTest ? ".Test" : "");
+    static string PipeName => "ConvertToMarkdown.Pipe" + (IsTest ? ".Test" : "");
 
     /// <summary>
     /// True for the Microsoft Store version: the app runs from its package folder (which holds AppxManifest.xml).
     /// Windows then installs, updates and uninstalls it, and adds the menu entries itself.
     /// </summary>
     public static readonly bool IsStore = DetectStore();
+
+    /// <summary>
+    /// True for a test copy: a build run from the project folder, or the test package ("1 - Test update.cmd").
+    /// It is named "Convert to Markdown (Test)" and can run next to the installed app.
+    /// </summary>
+    public static readonly bool IsTest = !IsStore || PackageName().EndsWith(".Test");
+    public static readonly string AppName = IsTest ? "Convert to Markdown (Test)" : "Convert to Markdown";
 
     /// <summary>Settings, AI models, cache and log. The Store version uses its own app-data folder, which Windows deletes on uninstall.</summary>
     public static readonly string DataDir = IsStore ? StoreDataDir()
@@ -41,6 +49,11 @@ static class Program
         UseOwnTaskbarIcon();
         Directory.CreateDirectory(CacheDir);
 
+        // --quiet <files>: convert without any window, then quit (for automated tests). The result is the exit code
+        // (0 = all converted, 1 = something failed, 2 = no file given) and last_run.log.
+        if (args.Contains("--quiet"))
+            return Quiet(args.Where(a => !a.StartsWith("--")).Select(a => Path.GetFullPath(a.Trim('"'))).ToList());
+
         // Store version, first start without files: the welcome screen (choose the AI)
         if (IsStore && !Settings.Exists && !args.Any(a => !a.StartsWith("--")))
         {
@@ -59,21 +72,21 @@ static class Program
         if (args.Contains("--remove-ai"))
         {
             Ai.Remove();
-            System.Windows.MessageBox.Show("The AI was removed. Conversions now use the quick built-in reader for pictures.", "Convert to Markdown");
+            System.Windows.MessageBox.Show("The AI was removed. Conversions now use the quick built-in reader for pictures.", AppName);
             return 0;
         }
         if (args.Contains("--check-ai"))
         {
             string report = Ai.CheckAsync().GetAwaiter().GetResult();
             Log.Write("check-ai:\n" + report);
-            System.Windows.MessageBox.Show(report, "Convert to Markdown - AI check");
+            System.Windows.MessageBox.Show(report, AppName + " - AI check");
             return 0;
         }
         int aiFlag = Array.IndexOf(args, "--ai");
         if (aiFlag >= 0 && aiFlag + 1 < args.Length)
         {
             Settings.UseAi = args[aiFlag + 1].Equals("on", StringComparison.OrdinalIgnoreCase);
-            System.Windows.MessageBox.Show(Settings.UseAi ? "The AI is turned on." : "The AI is turned off (the quick built-in reader is used for pictures).", "Convert to Markdown");
+            System.Windows.MessageBox.Show(Settings.UseAi ? "The AI is turned on." : "The AI is turned off (the quick built-in reader is used for pictures).", AppName);
             return 0;
         }
 
@@ -83,7 +96,7 @@ static class Program
         {
             var m = Ai.Find(args[removeFlag + 1]);
             if (m != null) Ai.RemoveModel(m);
-            System.Windows.MessageBox.Show(m == null ? "Unknown model. Use gemma or qwen." : $"{m.Name} was removed. Now using: {Ai.ModelName}.", "Convert to Markdown");
+            System.Windows.MessageBox.Show(m == null ? "Unknown model. Use gemma or qwen." : $"{m.Name} was removed. Now using: {Ai.ModelName}.", AppName);
             return 0;
         }
 
@@ -108,7 +121,7 @@ static class Program
                 : !Ai.HasModel(m) ? $"{m.Name} is not downloaded yet. Run its setup first."
                 : $"Now using {m.Name}.";
             if (m != null && Ai.HasModel(m)) Settings.Model = m.Id;
-            System.Windows.MessageBox.Show(msg, "Convert to Markdown");
+            System.Windows.MessageBox.Show(msg, AppName);
             return 0;
         }
 
@@ -137,6 +150,40 @@ static class Program
 
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
         return app.Run(showSettings ? new SettingsWindow(pcSetup) : new MainWindow());
+    }
+
+    static int Quiet(List<string> files)
+    {
+        using var mutex = new Mutex(true, MutexName, out bool first);
+        if (first) { Log.Reset(); CleanCache(); }       // an open window keeps its log
+        if (files.Count == 0) { Log.Write("quiet: no file given"); return 2; }
+        int failed = 0;
+        try
+        {
+            foreach (var path in files)
+            {
+                try
+                {
+                    Log.Write("start " + path);
+                    var output = Task.Run(() => Converter.ConvertAsync(path, new Progress<Step>(), CancellationToken.None)).GetAwaiter().GetResult();
+                    Log.Write("saved " + output);
+                }
+                catch (Exception e)
+                {
+                    failed++;
+                    Log.Write("failed " + path + ": " + e);
+                }
+            }
+        }
+        finally { Ai.Stop(); }
+        Log.Write($"quiet: {files.Count - failed} converted, {failed} failed");
+        return failed == 0 ? 0 : 1;
+    }
+
+    static string PackageName()
+    {
+        try { return Windows.ApplicationModel.Package.Current.Id.Name; }
+        catch { return ""; }
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -181,7 +228,7 @@ static class Program
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Convert to Markdown",
+            Title = AppName,
             Multiselect = true,
             Filter = "PDF, Office files and pictures|*.pdf;*.docx;*.docm;*.pptx;*.pptm;*.xlsx;*.xlsm;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif;*.doc;*.ppt;*.xls|All files|*.*"
         };

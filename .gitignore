@@ -6,6 +6,7 @@ App/
 menu-package/
 StoreBuild/
 StorePackage/
+Output/
 engine-cache/
 *.pfx
 *.msix

@@ -54,7 +54,7 @@ class MainWindow : Window
     public MainWindow()
     {
         MakeBrushes();
-        Title = "Convert to Markdown";
+        Title = Program.AppName;
         Width = 400;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -103,7 +103,7 @@ class MainWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var smallLogo = new Image { Source = LoadLogo(16), Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(smallLogo, BitmapScalingMode.HighQuality);
-        var headText = new TextBlock { Text = "Convert to Markdown", FontSize = 12, Foreground = Fg, VerticalAlignment = VerticalAlignment.Center };
+        var headText = new TextBlock { Text = Program.AppName, FontSize = 12, Foreground = Fg, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(headText, 1);
         var close = CloseButton();
         Grid.SetColumn(close, 2);

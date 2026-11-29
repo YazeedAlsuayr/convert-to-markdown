@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Microsoft Store package of Convert to Markdown.
      $NAME$, $PUBLISHER$, $PUBLISHERNAME$ and $VERSION$ are filled in by MakeStorePackage.ps1 from StoreIdentity.txt
-     (copy them from Partner Center > your app > Product identity). -->
+     (copy them from Partner Center > your app > Product identity).
+     The test package also gets the name "(Test)" and its own menu id there (see the replacements in that script). -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"

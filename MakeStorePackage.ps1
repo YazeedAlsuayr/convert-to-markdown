@@ -1,14 +1,17 @@
 # Builds the Microsoft Store package of Convert to Markdown.
-#   -Test : makes a signed test package you can install on this PC before the Store has the app
-#           (uses a test identity and a signing certificate of this PC, made and trusted the first time).
+#   -Test : makes a signed TEST copy, "Convert to Markdown (Test)", that installs next to the Store app
+#           (its own identity and menu entry; signed with a certificate of this PC, made and trusted the first time).
+#           Result: StoreBuild\ConvertToMarkdown_test.msix
 #   (no -Test) : makes the package to upload to Partner Center, with the identity from StoreIdentity.txt.
-#                It is not signed: Microsoft signs it when the Store accepts it.
-param([switch]$Test)
+#                Asks for the version number, and after a good build saves it in StoreIdentity.txt and the project.
+#                It is not signed: Microsoft signs it when the Store accepts it. Result: Output\
+#   -Version 2.1.0.0 : use this version without asking.
+param([switch]$Test, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $here  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $work  = Join-Path $here 'StoreBuild'
 $stage = Join-Path $work 'stage'
-$out   = Join-Path $here 'StorePackage'
+$out   = Join-Path $here 'Output'
 
 # ---- 1. identity ----
 $id = @{}
@@ -23,7 +26,27 @@ foreach ($k in 'Name', 'Publisher', 'PublisherName', 'Version') {
         exit 1
     }
 }
-if ($id.Version -notmatch '^\d+\.\d+\.\d+\.0$') { Write-Host 'Version must look like 2.0.0.0 (last number 0).' -ForegroundColor Red; exit 1 }
+$pattern = '^\d{1,4}\.\d{1,4}\.\d{1,4}\.0$'
+if ($id.Version -notmatch $pattern) { Write-Host 'StoreIdentity.txt: Version must look like 2.0.0.0 (last number 0).' -ForegroundColor Red; exit 1 }
+$last = [version]$id.Version
+if ($Test) {
+    # a new number each time, so Windows always replaces the older test copy
+    $now = Get-Date
+    $id.Version = '{0}.{1}.{2}.0' -f $last.Major, [int]($now.Date - [datetime]'2026-01-01').TotalDays, [int][math]::Floor($now.TimeOfDay.TotalMinutes)
+}
+else {
+    $next = '{0}.{1}.0.0' -f $last.Major, ($last.Minor + 1)
+    if (-not $Version) {
+        Write-Host ''
+        Write-Host "Last version built: $last"
+        Write-Host "Press Enter to build version $next, or type another number (last number 0) and press Enter."
+        $Version = (Read-Host 'Version').Trim()
+        if (-not $Version) { $Version = $next }
+    }
+    if ($Version -notmatch $pattern) { Write-Host 'Version must look like 2.1.0.0 (last number 0).' -ForegroundColor Red; exit 1 }
+    if ([version]$Version -lt $last) { Write-Host "Version $Version is older than $last. The Store only takes newer ones." -ForegroundColor Red; exit 1 }
+    $id.Version = $Version
+}
 Write-Host ("Package: {0}  {1}  version {2}" -f $id.Name, $id.Publisher, $id.Version)
 
 # ---- 2. tools (makeappx / signtool / makepri from the Microsoft.Windows.SDK.BuildTools package, or the Windows SDK) ----
@@ -87,6 +110,15 @@ Copy-Item (Join-Path $here 'Package\Assets\*') (Join-Path $stage 'Assets')
 $m = Get-Content (Join-Path $here 'Store\AppxManifest.xml') -Raw
 $esc = { param($v) [System.Security.SecurityElement]::Escape($v) }
 $m = $m.Replace('$NAME$', (& $esc $id.Name)).Replace('$PUBLISHER$', (& $esc $id.Publisher)).Replace('$PUBLISHERNAME$', (& $esc $id.PublisherName)).Replace('$VERSION$', $id.Version)
+if ($Test) {
+    # its own name and menu entry, so it can be installed next to the Store app (the menu id is also in MenuCommand.cs)
+    $m = $m.Replace('6E4B2D1C-8F3A-4C7B-9A21-5D0E7F3B8C42', 'B7D9A3F2-1C64-4E8B-A5D0-93F2C6E81B57')
+    $m = $m.Replace('<DisplayName>Convert to Markdown</DisplayName>', '<DisplayName>Convert to Markdown (Test)</DisplayName>')
+    $m = $m.Replace('<uap:DisplayName>Convert to Markdown</uap:DisplayName>', '<uap:DisplayName>Convert to Markdown (Test)</uap:DisplayName>')
+    $m = $m.Replace('DisplayName="Convert to Markdown"', 'DisplayName="Convert to Markdown (Test)"')
+    $m = $m.Replace('DisplayName="Convert to Markdown menu"', 'DisplayName="Convert to Markdown (Test) menu"')
+    $m = $m.Replace('Name="converttomarkdown"', 'Name="converttomarkdowntest"')
+}
 [System.IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $m, (New-Object System.Text.UTF8Encoding($false)))
 
 # ---- 5b. picture index (resources.pri) ----
@@ -106,8 +138,9 @@ if ($LASTEXITCODE -ne 0) { throw 'makepri failed' }
 
 # ---- 6. pack ----
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-$suffix = if ($Test) { '_test' } else { '' }
-$msix = Join-Path $out ("ConvertToMarkdown_{0}_x64{1}.msix" -f $id.Version, $suffix)
+# the test package is temporary (rebuilt every time); the upload file goes to Output\
+$msix = if ($Test) { Join-Path $work 'ConvertToMarkdown_test.msix' }
+        else { Join-Path $out ("ConvertToMarkdown_{0}_x64.msix" -f $id.Version) }
 if (Test-Path $msix) { Remove-Item $msix -Force }
 & $makeappx pack /d $stage /p $msix /o
 if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
@@ -137,6 +170,18 @@ if ($Test) {
     }
     & $signtool sign /fd SHA256 /f $pfx /p $pass $msix | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
+}
+else {
+    # a good build: remember the version (StoreIdentity.txt and the project), keeping the rest of each file as it is
+    function Set-Text($path, $find, $replace) {
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+        $text = [System.IO.File]::ReadAllText($path)
+        $new = [regex]::Replace($text, $find, $replace)
+        if ($new -ne $text) { [System.IO.File]::WriteAllText($path, $new, (New-Object System.Text.UTF8Encoding($bom))) }
+    }
+    Set-Text (Join-Path $here 'StoreIdentity.txt') '(?m)^(Version\s*=\s*)[\d.]+' ('${1}' + $id.Version)
+    Set-Text (Join-Path $here 'ConvertToMarkdown.csproj') '<Version>[\d.]+</Version>' "<Version>$asmVersion</Version>"
 }
 Write-Host ''
 Write-Host ('Done: ' + $msix) -ForegroundColor Green

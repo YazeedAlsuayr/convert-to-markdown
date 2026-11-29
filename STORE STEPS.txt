@@ -1,13 +1,14 @@
 PUBLISHING CONVERT TO MARKDOWN ON THE MICROSOFT STORE
 =====================================================
 
-A. TRY THE STORE VERSION ON YOUR PC FIRST (optional, recommended)
-  1. Settings > Apps > Convert to Markdown > Uninstall (the Setup version). Choose "No" when it asks to
-     delete the AI: the Store version copies your downloaded model instead of downloading it again.
-  2. Double-click "Test Store package.cmd". It builds the Store package and installs a test copy.
-  3. Start menu > Convert to Markdown: the welcome screens appear (choose the AI).
-  4. Right-click a PDF: "Convert to Markdown" should be at the top of the menu, and in Open with.
-  5. When happy: Settings > Apps > Convert to Markdown > Uninstall (removes the test copy).
+A. TRY YOUR CHANGES ON YOUR PC FIRST (recommended)
+  1. Double-click "1 - Test update.cmd". It builds the app and installs "Convert to Markdown (Test)"
+     next to your Store app (Windows asks for permission once, the very first time).
+  2. Start menu > Convert to Markdown (Test): the first time, the welcome screen appears.
+     An AI you already downloaded is used where it is. It is the same file, so do not delete or move
+     it in the test copy unless you mean to.
+  3. Right-click a PDF: "Convert to Markdown (Test)" should be in the menu, and in Open with.
+  4. When happy: Settings > Apps > Convert to Markdown (Test) > Uninstall.
 
 B. MAKE YOUR DEVELOPER ACCOUNT (once, free for individuals)
   1. Go to https://storedeveloper.microsoft.com and choose "Sign up" as an Individual developer.
@@ -25,8 +26,8 @@ D. PUT YOUR IDENTITY INTO THE BUILD
        Name=           the value of Package/Identity/Name
        Publisher=      the value of Package/Identity/Publisher   (starts with CN=)
        PublisherName=  the value of Package/Properties/PublisherDisplayName
-  3. Save. Double-click "Build Store package.cmd".
-     Result: StorePackage\ConvertToMarkdown_2.0.0.0_x64.msix  (this is what you upload)
+  3. Save. Double-click "2 - Build Store package.cmd" and press Enter to accept the version.
+     Result: Output\ConvertToMarkdown_x.x.0.0_x64.msix  (this is what you upload)
 
 E. SUBMIT
   Partner Center > your app > Start your submission:
@@ -47,9 +48,9 @@ E. SUBMIT
   7. Submit to the Store. Certification usually takes 1-3 working days. You get an email.
 
 F. UPDATES LATER
-  1. Raise Version in StoreIdentity.txt (2.0.1.0, 2.1.0.0 ... the last number stays 0).
-  2. Double-click "Build Store package.cmd".
-  3. Partner Center > your app > Update > Packages: replace the .msix > Submit.
+  1. Double-click "2 - Build Store package.cmd". It suggests the next version number: press Enter,
+     or type your own (the last number stays 0). It saves the number by itself.
+  2. Partner Center > your app > Update > Packages: replace the .msix with the one in Output > Submit.
   Windows updates everyone's copy by itself.
 
 NOTE: Microsoft signs the package with your publisher name, so people see you as the publisher

@@ -1,5 +1,6 @@
 # Fill these in from Partner Center: Apps and games > Convert to Markdown > Product management > Product identity.
-# Copy each value exactly (they are case-sensitive). Then run "Build Store package.cmd".
+# Copy each value exactly (they are case-sensitive). Then run "2 - Build Store package.cmd"
+# (it asks for the version and writes it here).
 Name=YazeedAlsuayr.ConverttoMarkdown
 Publisher=CN=C919B301-E998-4955-B8B5-C1FBD6C9758D
 PublisherName=Yazeed Alsuayr

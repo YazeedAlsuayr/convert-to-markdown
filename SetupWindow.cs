@@ -86,7 +86,7 @@ class SetupWindow : Window
         var logo = new Image { Source = MainWindow.LoadLogo(64), Width = 44, Height = 44, Margin = new Thickness(0, 0, 12, 0) };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        names.Children.Add(new TextBlock { Text = "Convert to Markdown", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        names.Children.Add(new TextBlock { Text = Program.AppName, FontSize = 20, FontWeight = FontWeights.SemiBold });
         names.Children.Add(new TextBlock { Text = "Runs on this PC. Your files are never uploaded.", FontSize = 12, Foreground = Sub });
         var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
         top.Children.Add(logo);
@@ -145,14 +145,27 @@ class SetupWindow : Window
         freeRow.Children.Add(SettingsWindow.InfoGlyph("The AI files are saved in this folder. In a folder you choose they stay on your PC " +
                                                       "if you uninstall the app; in the app's own folder they are removed with it.", Sub));
         texts.Children.Add(freeRow);
+        bool outside = !string.Equals(Path.GetFullPath(aiFolder).TrimEnd('\\', '/'), Path.GetFullPath(Ai.DefaultModelDir).TrimEnd('\\', '/'),
+                                      StringComparison.OrdinalIgnoreCase);
+        if (outside)
+            texts.Children.Add(new TextBlock { Text = "Stays on your PC if you uninstall the app.", FontSize = 12, Foreground = Fg, Margin = new Thickness(0, 4, 0, 0) });
         row.Children.Add(texts);
         var change = MakeButton("Change…", () =>
         {
             if (SettingsWindow.PickAiFolder(this, aiFolder) is { } folder) { aiFolder = folder; ShowModel(); }
         }, false);
-        change.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(change, 1);
-        row.Children.Add(change);
+        var buttons = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        change.HorizontalAlignment = HorizontalAlignment.Stretch;
+        buttons.Children.Add(change);
+        if (outside)
+        {
+            var back = MakeButton("Use default", () => { aiFolder = Ai.DefaultModelDir; ShowModel(); }, false);
+            back.HorizontalAlignment = HorizontalAlignment.Stretch;
+            back.Margin = new Thickness(8, 6, 0, 0);
+            buttons.Children.Add(back);
+        }
+        Grid.SetColumn(buttons, 1);
+        row.Children.Add(buttons);
         panel.Children.Add(row);
         if (!here && free > 0 && free < (long)((needGb + 0.5) * 1e9))
             panel.Children.Add(Paragraph($"Not enough free space on {drive.TrimEnd('\\')}. Free some space, or choose another folder.", true));
@@ -375,7 +388,7 @@ class SetupWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var logo = new Image { Source = MainWindow.LoadLogo(16), Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-        var title = new TextBlock { Text = "Convert to Markdown", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = Program.AppName, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(title, 1);
         var glyph = new TextBlock { Text = "", FontFamily = Icons, FontSize = 10, Foreground = Fg, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var close = new Border { Width = 46, Height = 32, Background = Brushes.Transparent, Child = glyph };

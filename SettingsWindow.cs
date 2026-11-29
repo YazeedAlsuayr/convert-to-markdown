@@ -30,7 +30,7 @@ partial class SettingsWindow : Window
     public SettingsWindow(bool pcSetup = false)
     {
         MakeBrushes();
-        Title = "Convert to Markdown - Settings";
+        Title = Program.AppName + " - Settings";
         Width = 420;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -70,7 +70,7 @@ partial class SettingsWindow : Window
     void ShowSettingsPage()
     {
         onAdvancedPage = false;
-        Title = "Convert to Markdown - Settings";
+        Title = Program.AppName + " - Settings";
         Content = Build();
         Refresh();
         RefreshSpeed();
@@ -113,12 +113,40 @@ partial class SettingsWindow : Window
         {
             Text = "", FontFamily = Icons, FontSize = 12, Foreground = color, Background = Brushes.Transparent,
             Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = new TextBlock { Text = text, MaxWidth = 280, TextWrapping = TextWrapping.Wrap }
+            ToolTip = InfoTip(text)
         };
         ToolTipService.SetInitialShowDelay(glyph, 150);
         ToolTipService.SetShowDuration(glyph, 60000);
         glyph.MouseLeftButtonUp += (_, e) => e.Handled = true;      // inside a tick row or a card: don't click it
         return glyph;
+    }
+
+    /// <summary>The ⓘ pop-up, Windows 11 style, in the light or dark colors Windows uses right now (checked each time it opens).</summary>
+    static ToolTip InfoTip(string text)
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetValue(Border.PaddingProperty, new Thickness(9, 6, 9, 7));
+        border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        var tip = new ToolTip
+        {
+            Content = new TextBlock { Text = text, MaxWidth = 280, TextWrapping = TextWrapping.Wrap, FontSize = 12 },
+            Template = new ControlTemplate(typeof(ToolTip)) { VisualTree = border },
+            HasDropShadow = false
+        };
+        void Paint()
+        {
+            bool dark = MainWindow.IsDarkMode();
+            tip.Background = new SolidColorBrush(dark ? Color.FromRgb(0x2C, 0x2C, 0x2C) : Color.FromRgb(0xF9, 0xF9, 0xF9));
+            tip.BorderBrush = new SolidColorBrush(dark ? Color.FromRgb(0x45, 0x45, 0x45) : Color.FromRgb(0xDC, 0xDC, 0xDC));
+            tip.Foreground = new SolidColorBrush(dark ? Colors.White : Color.FromRgb(0x1B, 0x1B, 0x1B));
+        }
+        Paint();
+        tip.Opened += (_, _) => Paint();
+        return tip;
     }
 
     /// <summary>Switches this same window to the "Advanced settings" page; its Back button returns to Settings
@@ -128,7 +156,7 @@ partial class SettingsWindow : Window
     void ShowAdvancedPage()
     {
         onAdvancedPage = true;
-        Title = "Convert to Markdown - Advanced settings";
+        Title = Program.AppName + " - Advanced settings";
         Content = BuildAdvanced();
         Refresh();
     }
@@ -188,7 +216,25 @@ partial class SettingsWindow : Window
         string info = Ai.ModelOutsideApp
             ? "If you uninstall Convert to Markdown, these AI files are NOT deleted: they stay in this folder. To remove them, use Delete above before uninstalling."
             : "If you uninstall Convert to Markdown, these AI files are deleted with it. To keep them, move them to another folder with Change….";
-        panel.Children.Add(InfoRow("AI files", info, line, "Change…", () => _ = ChangeAiFolderAsync()));
+        var row = (Grid)InfoRow("AI files", info, line, "Change…", () => _ = ChangeAiFolderAsync());
+        if (Ai.ModelOutsideApp)
+        {
+            // not in the app's own folder: say so in one visible line, and offer the way back
+            var texts = (StackPanel)row.Children[0];
+            texts.Children.Add(new TextBlock { Text = "Stays on your PC if you uninstall the app.", FontSize = 12, Foreground = Fg, Margin = new Thickness(0, 4, 0, 0) });
+            var change = (FrameworkElement)row.Children[1];
+            row.Children.Remove(change);
+            var buttons = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            change.HorizontalAlignment = HorizontalAlignment.Stretch;
+            buttons.Children.Add(change);
+            var back = MakeButton("Use default", () => _ = UseAiFolderAsync(Ai.DefaultModelDir), false);
+            back.HorizontalAlignment = HorizontalAlignment.Stretch;
+            back.Margin = new Thickness(8, 6, 0, 0);
+            buttons.Children.Add(back);
+            Grid.SetColumn(buttons, 1);
+            row.Children.Add(buttons);
+        }
+        panel.Children.Add(row);
 
         var sub = new List<string>();
         if (!string.IsNullOrWhiteSpace(Settings.AiFolder) && !Directory.Exists(Settings.AiFolder))
@@ -196,12 +242,6 @@ partial class SettingsWindow : Window
         if (!string.IsNullOrEmpty(folderNote)) sub.Add(folderNote);
         foreach (var s in sub)
             panel.Children.Add(new TextBlock { Text = s, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
-        if (!string.IsNullOrWhiteSpace(Settings.AiFolder))
-        {
-            var back = Link("Use the app's own folder again", () => _ = UseAiFolderAsync(Ai.DefaultModelDir));
-            back.Margin = new Thickness(0, 4, 0, 0);
-            panel.Children.Add(back);
-        }
         return panel;
     }
 
@@ -264,7 +304,7 @@ partial class SettingsWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var logo = new Image { Source = MainWindow.LoadLogo(16), Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-        var title = new TextBlock { Text = "Convert to Markdown", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = Program.AppName, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(title, 1);
         var close = CloseButton();
         Grid.SetColumn(close, 2);
@@ -397,7 +437,7 @@ partial class SettingsWindow : Window
                 string after = !inUse ? ""
                     : other != null ? $"\nThe app will switch to {other.Name}."
                     : "\nNo AI model will be left: pictures will be read by the quick built-in reader until you download one again.";
-                var answer = MessageBox.Show(this, $"Delete {m.Name} ({m.Size})?{after}\nYou can download it again later.", "Convert to Markdown",
+                var answer = MessageBox.Show(this, $"Delete {m.Name} ({m.Size})?{after}\nYou can download it again later.", Program.AppName,
                                              MessageBoxButton.YesNo, MessageBoxImage.Question);
                 if (answer != MessageBoxResult.Yes) return;
                 Ai.RemoveModel(m);

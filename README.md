@@ -37,6 +37,8 @@ the app suggests the best one for your PC:
 - **Microsoft Store:** [Get it from the Microsoft Store](https://apps.microsoft.com/detail/9PGF0LSJNXQ4)
 - **From source (for developers):** install the [.NET SDK](https://dotnet.microsoft.com/download) (10 or newer).
   `dotnet run -c Release` in the project folder opens the app; dragging files onto `Test.cmd` converts them.
+  `1 - Test update.cmd` installs a test copy next to the Store app, and `2 - Build Store package.cmd` makes the upload file in `Output\`.
+  `ConvertToMarkdown.exe --quiet <files>` converts without a window (exit code 0 = all converted).
 
 ## Privacy
 

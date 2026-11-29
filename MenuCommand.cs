@@ -11,7 +11,9 @@ namespace ConvertToMarkdown;
 
 static class MenuCommand
 {
-    public const string Clsid = "6E4B2D1C-8F3A-4C7B-9A21-5D0E7F3B8C42";       // must match Store\AppxManifest.xml
+    // must match Store\AppxManifest.xml; the test package gets the second one (MakeStorePackage.ps1 writes it there),
+    // so both copies can have their own menu entry
+    public static readonly string Clsid = Program.IsTest ? "B7D9A3F2-1C64-4E8B-A5D0-93F2C6E81B57" : "6E4B2D1C-8F3A-4C7B-9A21-5D0E7F3B8C42";
     static DateTime lastUse = DateTime.Now;
     internal static void Touch() => lastUse = DateTime.Now;
 
@@ -216,7 +218,7 @@ class ConvertCommand : IExplorerCommand
 {
     const int NotImplemented = unchecked((int)0x80004001);
 
-    public int GetTitle(IShellItemArray items, out string name) { name = "Convert to Markdown"; return 0; }
+    public int GetTitle(IShellItemArray items, out string name) { name = Program.AppName; return 0; }
 
     public int GetIcon(IShellItemArray items, out string icon) { icon = Environment.ProcessPath + ",0"; return 0; }
 

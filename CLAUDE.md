@@ -16,7 +16,7 @@ preferences, local paths and private test files; it is not on GitHub).
 - **Simpler Settings and setup** (section 7, after stage 8; new blue, background, light/dark switching, AI folder
   fixes) is committed and pushed on `dev` (29 Nov). The owner tried Settings; a real first start, a real download from
   Settings and a weak PC are still untested.
-  Then stage 9.
+  Then stage 9 (parts 1-3 done; part 4 optional), then release 2.1.
 
 - **Also committed on `dev`:** handwriting fix (no lost notes vs `main`), honest "time left", window closes 1 s
   after success. **Owner decided (27 Nov): keep everything on `dev` until ALL stages (6-9) are done, then merge to `main`.**
@@ -119,7 +119,7 @@ PublisherName `Yazeed Alsuayr`). Raise `Version` for every upload (last number s
 | `SetupWindow.cs` | First start (Store): one screen to choose the AI (Qwen / Gemma / No AI), Describe tick, folder, download, "Ready". |
 | `SettingsWindow.cs` | Settings window (no file given): AI on/off, Describe, models (download/delete), "Convert files…". |
 | `MenuCommand.cs` | The Windows 11 right-click entry of the Store package (COM `-Embedding` server); its file types must match `Store/AppxManifest.xml`. |
-| `MakeStorePackage.ps1`, `Build Store package.cmd`, `Test Store package.cmd` | Store MSIX: stages files, includes the llama.cpp engine in the package (Store rule: no downloaded programs; cached in `engine-cache/`), runs makepri (`resources.pri`), makeappx; `-Test` makes a signed test package and installs it. Output: `StorePackage\`. |
+| `MakeStorePackage.ps1`, `1 - Test update.cmd`, `2 - Build Store package.cmd` | Store MSIX: stages files, includes the llama.cpp engine in the package (Store rule: no downloaded programs; cached in `engine-cache/`), runs makepri (`resources.pri`), makeappx. `-Test` (file 1) makes and installs the signed test copy "Convert to Markdown (Test)" (`StoreBuild\`). Without it (file 2) it asks for the version, saves it in `StoreIdentity.txt` and the csproj after a good build, output `Output\`. `-Version x.y.0.0` skips the question. |
 | `Store/AppxManifest.xml`, `Package/Assets/` (58 PNGs) | Store manifest and its pictures (`BackgroundColor="#005FB8"` to avoid an orange tile plate). |
 | `Test.cmd` | **Quick test:** drag files onto it → builds (`test-build.log`) → `dotnet run -c Release --no-build -- <files>`. |
 | `README.md`, `STORE LISTING v2.1.txt`, `STORE STEPS.txt`, `PRIVACY POLICY.txt`, `THIRD-PARTY NOTICES.txt`, `LICENSE`, `docs/index.html` | Public text. README and Store listing were made general on `dev`. |
@@ -165,9 +165,13 @@ order, titles, bullets/levels, tables, speaker notes, pictures (repeated logos s
   Timing and AI calls: `%LOCALAPPDATA%\ConvertToMarkdown\last_run.log` (only the last app run).
 - **Settings for the test kit:** AI on, model Qwen3-VL 4B, Describe off.
 - **`Test.cmd`** does the same for drag-and-drop (writes `test-build.log`).
-- **Store package (release):** bump `StoreIdentity.txt` Version (2.1.0.0) and csproj Version, run
-  `Build Store package.cmd` → `StorePackage\*.msix` → the owner uploads it in Partner Center.
-  `Test Store package.cmd` installs a signed test copy (uninstall the Setup version first).
+- **Store package (release):** run `2 - Build Store package.cmd` (asks the version, press Enter) →
+  `Output\*.msix` → the owner uploads it in Partner Center.
+- **Test copy:** `1 - Test update.cmd` installs "Convert to Markdown (Test)" next to the Store app (own package name,
+  menu id, window names and single-window lock; `Program.IsTest`). Dev builds (`Test.cmd`) are "(Test)" too.
+  The test copy uses downloaded AI models in place: same files as the installed app.
+- **No window:** `ConvertToMarkdown.exe --quiet <files>` → exit code 0 all converted, 1 something failed, 2 no file;
+  details in `last_run.log`. It uses the AI and settings like a normal run (tell the owner before AI tests).
 
 ---
 
@@ -356,7 +360,10 @@ tick is gone (it was the same setting as Faster / More accurate); the choices sh
 test again; only a change of graphics card, processor or RAM does (owner's wish, `PcCheck.ForCurrentAi`). Cancel no longer restarts the test (`testDeclined`). After an AI download started from
 Settings, Settings opens again (`Program.BackToSettings`, `ReturnToSettings`; failure or cancel: as before).
 AI files: one folder for all AIs. Change… moves every AI the chosen folder does not have yet (`Ai.UseFolderAsync`);
-an AI already there is used and its old copy is left (never deleted). The picker (`SettingsWindow.PickAiFolder`, also on the setup screen) is a file window, so
+an AI already there is used and its old copy is left (never deleted). When the AI is not in the app's own folder
+(a chosen folder, or the old Setup folder used in place), Advanced settings and the setup folder row show a visible line
+"Stays on your PC if you uninstall the app." and a **Use default** button under Change… (moves the AI to the app's own folder;
+30 Nov, owner's wish). The ⓘ pop-ups are drawn by the app (`SettingsWindow.InfoTip`) in Windows' current light/dark colors. The picker (`SettingsWindow.PickAiFolder`, also on the setup screen) is a file window, so
 the AI files are visible; the open folder is used, and picking a file means its folder (owner's wish). Layout checked by drawing the pages
 to pictures without showing a window.
 Setup (Store first start) is one screen now: logo + "never uploaded", three AI boxes (name, size, Recommended, details
@@ -374,15 +381,17 @@ Progress bar (progress window and setup download): slim (6 px), round ends, #2A7
 a sliding piece while nothing is done yet, then forward at the speed of "time left", never backwards, at most 25%
 past what is really done, full only when saved. The bar had jumped page by page since the first version.
 
-### Stage 9 — testing setup and tidy-up (part 2 of 4 done)
+### Stage 9 — testing setup and tidy-up (parts 1-3 of 4 done)
 Plan agreed 29 Nov, one part at a time: **1. remove old installer and helpers ✅** (Installer.cs, MenuPackage.cs,
 MakeMenuPackage.ps1, Package/AppxManifest.xml, Build.cmd and 7 helper .cmd files; `MakeStorePackage.ps1` now restores
 the packaging tools itself and makes/trusts the test certificate when missing; the command flags such as `--setup-ai`
 stay). **2. .NET 10 ✅** (`net10.0-windows10.0.19041.0`; 16 kit and private files converted by the .NET 8 and .NET 10
 Store-style builds: identical .md files, 358 s vs 359 s; package 7 MB smaller). **Also done: time left for several files** (`Converter.EstimateAsync` looks at every waiting file, `MainWindow.BatchLeft`;
 bar weighted the same way). 16 files: first guess 358 s vs 346 s real, on average 14 s off, worst 36 s (before: up to
-minutes off, "Almost done" for 2.5 min). **3. "(Test)" copy, `1 - Test update.cmd`, `2 - Build Store package.cmd` with version bump and
-`Output/`, `--quiet` mode. 4. folders (optional, last).** A leftover old Setup exe sits in
+minutes off, "Almost done" for 2.5 min). **3. "(Test)" copy, `1 - Test update.cmd`,
+`2 - Build Store package.cmd` with version question and `Output\`, `--quiet` mode ✅ built 29 Nov** (see section 6;
+test package and trial 2.1.0.0 build made, quiet mode tried; installing the test copy is the owner's to try).
+4. folders (optional, last). A leftover old Setup exe sits in
 `%LOCALAPPDATA%\Programs\ConvertToMarkdown` on the owner's PC (not listed in Settings > Apps).
 
 **New logo and Store pictures (29 Nov, committed and pushed on `dev`):** logo A (same blue tile, M and arrow with one weight and
