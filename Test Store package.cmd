@@ -1,7 +1,6 @@
 @echo off
 rem Makes a signed TEST copy of the Store package and installs it on this PC,
 rem so you can try the Store version before the Store has it.
-rem Uninstall the Setup version first (Settings > Apps > Convert to Markdown), or you will see the menu entry twice.
 cd /d "%~dp0"
 taskkill /im ConvertToMarkdown.exe /f >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0MakeStorePackage.ps1" -Test

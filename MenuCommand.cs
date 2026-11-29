@@ -11,7 +11,7 @@ namespace ConvertToMarkdown;
 
 static class MenuCommand
 {
-    public const string Clsid = "6E4B2D1C-8F3A-4C7B-9A21-5D0E7F3B8C42";       // must match Package\AppxManifest.xml
+    public const string Clsid = "6E4B2D1C-8F3A-4C7B-9A21-5D0E7F3B8C42";       // must match Store\AppxManifest.xml
     static DateTime lastUse = DateTime.Now;
     internal static void Touch() => lastUse = DateTime.Now;
 
@@ -33,8 +33,14 @@ static class MenuCommand
         CoRevokeClassObject(cookie);
     }
 
+    /// <summary>The file types the menu entry shows for (the same list as Store\AppxManifest.xml). The old Office
+    /// formats are not converted, but the app then says how to save them as new ones.</summary>
+    internal static readonly string[] Types =
+        { ".pdf", ".docx", ".docm", ".pptx", ".pptm", ".xlsx", ".xlsm", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif",
+          ".doc", ".ppt", ".xls" };
+
     internal static bool Supported(string path) =>
-        Installer.Types.Contains(Path.GetExtension(path ?? "").ToLowerInvariant());
+        Types.Contains(Path.GetExtension(path ?? "").ToLowerInvariant());
 
     internal static List<string> Paths(IShellItemArray items)
     {

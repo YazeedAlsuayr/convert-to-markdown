@@ -1,6 +1,6 @@
 # Builds the Microsoft Store package of Convert to Markdown.
 #   -Test : makes a signed test package you can install on this PC before the Store has the app
-#           (uses a test identity and the signing certificate Build.cmd already made and trusted).
+#           (uses a test identity and a signing certificate of this PC, made and trusted the first time).
 #   (no -Test) : makes the package to upload to Partner Center, with the identity from StoreIdentity.txt.
 #                It is not signed: Microsoft signs it when the Store accepts it.
 param([switch]$Test)
@@ -26,7 +26,9 @@ foreach ($k in 'Name', 'Publisher', 'PublisherName', 'Version') {
 if ($id.Version -notmatch '^\d+\.\d+\.\d+\.0$') { Write-Host 'Version must look like 2.0.0.0 (last number 0).' -ForegroundColor Red; exit 1 }
 Write-Host ("Package: {0}  {1}  version {2}" -f $id.Name, $id.Publisher, $id.Version)
 
-# ---- 2. tools (makeappx / signtool from the NuGet package Build.cmd downloads, or the Windows SDK) ----
+# ---- 2. tools (makeappx / signtool / makepri from the Microsoft.Windows.SDK.BuildTools package, or the Windows SDK) ----
+& dotnet restore (Join-Path $here 'ConvertToMarkdown.csproj') -r win-x64 | Out-Null          # downloads the tools the first time
+if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed' }
 $nugetRoot = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
 $places = @((Join-Path $nugetRoot 'microsoft.windows.sdk.buildtools'), (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin')) | Where-Object { Test-Path $_ }
 function Find-Tool($name) {
@@ -39,16 +41,16 @@ function Find-Tool($name) {
 }
 $makeappx = Find-Tool 'makeappx.exe'
 $signtool = Find-Tool 'signtool.exe'
-if (-not $makeappx) { Write-Host 'makeappx.exe not found. Run Build.cmd once first (it downloads the packaging tools).' -ForegroundColor Red; exit 1 }
+if (-not $makeappx) { Write-Host 'makeappx.exe was not found among the downloaded packaging tools.' -ForegroundColor Red; exit 1 }
 
-# ---- 3. the app (one self-contained file, without the small menu package) ----
+# ---- 3. the app (one self-contained file) ----
 Write-Host 'Building the app...'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 $asmVersion = $id.Version -replace '\.0$', ''
 & dotnet publish (Join-Path $here 'ConvertToMarkdown.csproj') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-    -p:StoreBuild=true "-p:Version=$asmVersion" -o (Join-Path $work 'app')
+    "-p:Version=$asmVersion" -o (Join-Path $work 'app')
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 Copy-Item (Join-Path $work 'app\ConvertToMarkdown.exe') $stage
 Copy-Item (Join-Path $here 'THIRD-PARTY NOTICES.txt') $stage
@@ -91,7 +93,7 @@ $m = $m.Replace('$NAME$', (& $esc $id.Name)).Replace('$PUBLISHER$', (& $esc $id.
 # Without it Windows cannot pick the right picture size, and draws the small logo on a coloured square
 # (your accent colour) in the taskbar and Start menu.
 $makepri = Find-Tool 'makepri.exe'
-if (-not $makepri) { throw 'makepri.exe not found. Run Build.cmd once first (it downloads the packaging tools).' }
+if (-not $makepri) { throw 'makepri.exe was not found among the downloaded packaging tools.' }
 foreach ($base in 'Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png') {
     $f = Join-Path $stage "Assets\$base"
     if (Test-Path $f) { Remove-Item $f -Force }      # the .scale-NNN versions replace it
@@ -111,9 +113,29 @@ if (Test-Path $msix) { Remove-Item $msix -Force }
 if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
 
 if ($Test) {
-    $pfx = Join-Path $env:LOCALAPPDATA 'ConvertToMarkdown\signing\ConvertToMarkdown.pfx'
-    if (-not (Test-Path $pfx) -or -not $signtool) { throw 'The test certificate was not found. Run Build.cmd and install with its Setup once first.' }
-    & $signtool sign /fd SHA256 /f $pfx /p 'convert-to-markdown-local' $msix | Out-Null
+    if (-not $signtool) { throw 'signtool.exe was not found among the downloaded packaging tools.' }
+    # the signing certificate of this PC: made once, kept in %LOCALAPPDATA%\ConvertToMarkdown\signing
+    $sign = Join-Path $env:LOCALAPPDATA 'ConvertToMarkdown\signing'
+    $pfx  = Join-Path $sign 'ConvertToMarkdown.pfx'
+    $cer  = Join-Path $sign 'ConvertToMarkdown.cer'
+    $pass = 'convert-to-markdown-local'
+    if (-not (Test-Path $pfx)) {
+        Write-Host 'Making the test signing certificate (once)...'
+        New-Item -ItemType Directory -Force -Path $sign | Out-Null
+        $c = New-SelfSignedCertificate -Type Custom -Subject 'CN=ConvertToMarkdown' -KeyUsage DigitalSignature `
+             -FriendlyName 'Convert to Markdown package' -CertStoreLocation 'Cert:\CurrentUser\My' `
+             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') -NotAfter (Get-Date).AddYears(10)
+        Export-PfxCertificate -Cert $c -FilePath $pfx -Password (ConvertTo-SecureString -String $pass -Force -AsPlainText) | Out-Null
+        Export-Certificate -Cert $c -FilePath $cer | Out-Null
+    }
+    # Windows only installs the test package when it trusts that certificate: asks for administrator permission once
+    $thumb = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($cer)).Thumbprint
+    if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumb")) {
+        Write-Host 'Windows will ask for permission once, to trust the test certificate of this PC.'
+        Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile', '-Command', "Import-Certificate -FilePath '$cer' -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
+        if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumb")) { throw 'The test certificate was not trusted, so the test package cannot be installed.' }
+    }
+    & $signtool sign /fd SHA256 /f $pfx /p $pass $msix | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
 }
 Write-Host ''

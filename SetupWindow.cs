@@ -1,7 +1,5 @@
-// Setup with welcome screens: Welcome -> choose the AI -> where to add it -> installing -> done.
-// The Store version (firstRun) shows only Welcome -> choose the AI -> downloading -> done:
-// Windows has already installed the app and added the menu entries.
-// Same frosted Windows 11 look as the rest of the app.
+// The first start of the app (Windows has already installed it and added the menu entries):
+// choose the AI -> downloading -> ready. Same see-through Windows 11 look as the rest of the app.
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -28,22 +26,20 @@ class SetupWindow : Window
 
     // choices
     string model = "qwen";                  // qwen, gemma or none
-    bool describe = false, openWith = true, startMenu = true, topMenu = MenuPackage.Available;
+    bool describe = false;
     CancellationTokenSource cts;
     bool installing;
-    readonly bool firstRun;
     readonly bool preview;                  // --preview-setup: shows the screens, downloads and changes nothing
     string aiFolder = Ai.ModelDir;          // where the AI model files will be used from (chosen with Change…)
     PcCheck.Info pc;
 
     bool HasModelHere(Ai.Model m) => m != null && Ai.HasModelIn(aiFolder, m);
 
-    public SetupWindow(bool firstRun = false, bool preview = false)
+    public SetupWindow(bool preview = false)
     {
-        this.firstRun = firstRun;
         this.preview = preview;
         MakeBrushes();
-        Title = firstRun ? "Welcome to Convert to Markdown" : "Convert to Markdown Setup";
+        Title = "Welcome to Convert to Markdown";
         Width = 500;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -79,47 +75,23 @@ class SetupWindow : Window
             if (installing) { cts?.Cancel(); }
             Ai.Stop();
         };
-        if (firstRun) ShowModel();               // Store version: one screen, welcome and choice together
-        else ShowWelcome();
+        ShowModel();
     }
 
     // ======================= pages =======================
-    void ShowWelcome()
-    {
-        Clear();
-        var logo = new Image { Source = MainWindow.LoadLogo(64), Width = 56, Height = 56, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
-        RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-        page.Children.Add(logo);
-        page.Children.Add(Heading("Convert to Markdown"));
-        page.Children.Add(Paragraph("Turns PDFs, Word, PowerPoint, Excel files and pictures into Markdown: typed text, tables, highlights, " +
-                                    "your handwritten notes, and the text inside pictures and screenshots."));
-        page.Children.Add(Paragraph("Everything runs on this PC. Your files are never uploaded."));
-        if (!Installer.CanInstallFromHere)
-            page.Children.Add(Paragraph("This is the quick test build. To install, run \"Convert to Markdown Setup.exe\" from the App folder made by Build.cmd.", true));
-        else if (Installer.IsInstalled)
-            page.Children.Add(Paragraph("Convert to Markdown is already installed. Setup will update it and keep your settings.", true));
-        footNote.Text = "Step 1 of 3";
-        Buttons(("Cancel", Close, false), ("Next", ShowModel, true));
-        if (!Installer.CanInstallFromHere) buttons.Children.RemoveAt(1);
-    }
-
-    /// <summary>The AI choice. Short lines only (longer explanations behind ⓘ), like Settings.</summary>
+    /// <summary>Welcome and the AI choice on one screen. Short lines only (longer explanations behind ⓘ), like Settings.</summary>
     void ShowModel()
     {
         Clear();
-        if (firstRun)
-        {
-            var logo = new Image { Source = MainWindow.LoadLogo(64), Width = 44, Height = 44, Margin = new Thickness(0, 0, 12, 0) };
-            RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-            var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            names.Children.Add(new TextBlock { Text = "Convert to Markdown", FontSize = 20, FontWeight = FontWeights.SemiBold });
-            names.Children.Add(new TextBlock { Text = "Runs on this PC. Your files are never uploaded.", FontSize = 12, Foreground = Sub });
-            var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
-            top.Children.Add(logo);
-            top.Children.Add(names);
-            page.Children.Add(top);
-        }
-        else page.Children.Add(Heading("Choose the AI"));
+        var logo = new Image { Source = MainWindow.LoadLogo(64), Width = 44, Height = 44, Margin = new Thickness(0, 0, 12, 0) };
+        RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(new TextBlock { Text = "Convert to Markdown", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        names.Children.Add(new TextBlock { Text = "Runs on this PC. Your files are never uploaded.", FontSize = 12, Foreground = Sub });
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        top.Children.Add(logo);
+        top.Children.Add(names);
+        page.Children.Add(top);
         page.Children.Add(Paragraph("AI for pictures and handwriting"));
 
         // the AI suggested for this PC (Gemma 4 on a graphics card with 6 GB or more, Qwen otherwise) is chosen at first;
@@ -147,17 +119,9 @@ class SetupWindow : Window
                 info: "Adds a Description section to each page: how it is laid out and what each picture shows."));
             page.Children.Add(FolderRow());
         }
-        if (firstRun)
-        {
-            var m = Ai.Find(model);
-            footNote.Text = "Change any time in Settings";
-            Buttons(("Skip", SkipWelcome, false), (m != null && !HasModelHere(m) ? "Download" : "Start", () => _ = InstallAsync(), true));
-        }
-        else
-        {
-            footNote.Text = "Step 2 of 3";
-            Buttons(("Back", ShowWelcome, false), ("Next", ShowPlaces, true));
-        }
+        var chosen = Ai.Find(model);
+        footNote.Text = "Change any time in Settings";
+        Buttons(("Skip", SkipWelcome, false), (chosen != null && !HasModelHere(chosen) ? "Download" : "Start", () => _ = InstallAsync(), true));
     }
 
     /// <summary>The AI files folder: path, free space, Change…</summary>
@@ -195,27 +159,6 @@ class SetupWindow : Window
         return panel;
     }
 
-    void ShowPlaces()
-    {
-        Clear();
-        page.Children.Add(Heading("Where to find it"));
-        if (MenuPackage.Available)
-            page.Children.Add(Tick("Top of the right-click menu (Windows 11)",
-                "Shows Convert to Markdown right in the right-click menu, next to Open with. Windows asks for administrator permission once.",
-                () => topMenu, v => topMenu = v));
-        else
-            page.Children.Add(Paragraph("The top-of-menu entry is not included in this Setup file (Build.cmd could not make it).", true));
-        page.Children.Add(Tick("Right-click → Open with",
-            "Right-click a PDF, Word, PowerPoint, Excel file or picture → Open with → Convert to Markdown.", () => openWith, v => openWith = v));
-        page.Children.Add(Tick("Start menu",
-            "Opens Settings, where you can also convert files and change the AI.", () => startMenu, v => startMenu = v));
-        var m = Ai.Find(model);
-        footNote.Text = m == null ? "Nothing to download"
-                      : HasModelHere(m) ? $"{m.Name} is already downloaded"
-                      : $"Will download {m.Name} ({m.Size})";
-        Buttons(("Back", ShowModel, false), (Installer.IsInstalled ? "Update" : "Install", () => _ = InstallAsync(), true));
-    }
-
     async Task InstallAsync()
     {
         if (preview)
@@ -235,8 +178,8 @@ class SetupWindow : Window
         Clear();
         installing = true;
         cts = new CancellationTokenSource();
-        page.Children.Add(Heading(firstRun ? "Getting ready" : "Installing"));
-        var step = Paragraph(firstRun ? "Saving your choices" : "Copying the app");
+        page.Children.Add(Heading("Getting ready"));
+        var step = Paragraph("Saving your choices");
         var detail = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
         var fill = new System.Windows.Shapes.Rectangle { Fill = Bar, HorizontalAlignment = HorizontalAlignment.Left, Width = 0, RadiusX = 3, RadiusY = 3 };
         var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 14, 0, 0), Background = Track, Child = fill };
@@ -257,22 +200,7 @@ class SetupWindow : Window
         string problem = null;
         try
         {
-            if (!firstRun) await Task.Run(() =>
-            {
-                Installer.CopyApp();
-                if (Installer.OldVersionFound) Installer.RemoveOldMenus();      // an older version's duplicate entries
-                if (openWith) Installer.AddOpenWith();
-                Installer.RemoveSendTo();
-                if (startMenu) Installer.AddStartMenu();
-                Installer.AddUninstallEntry();
-            });
-            if (topMenu && !firstRun)
-            {
-                step.Text = "Adding Convert to Markdown to the right-click menu";
-                string menuProblem = await Task.Run(() => MenuPackage.Install());
-                if (menuProblem != null) problem = menuProblem;
-            }
-            // the AI files folder chosen on the previous page (files already there are used where they are)
+            // the AI files folder chosen on the first screen (files already there are used where they are)
             if (model != "none" && !string.Equals(Path.GetFullPath(aiFolder).TrimEnd('\\'), Path.GetFullPath(Ai.ModelDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
                 step.Text = "Preparing the AI files folder";
@@ -297,14 +225,14 @@ class SetupWindow : Window
                     var token = cts.Token;
                     try { await Task.Run(() => Ai.SetupAsync(m, progress, token)); }
                     catch (OperationCanceledException) { problem = (problem == null ? "" : problem + "\n\n") + "The AI download was stopped. Download it any time from Settings (it continues where it stopped)."; }
-                    catch (Exception e) { problem = (problem == null ? "" : problem + "\n\n") + "The app is installed, but the AI could not be set up: " + e.Message + " You can try again from Settings."; Log.Write("setup AI: " + e); }
+                    catch (Exception e) { problem = (problem == null ? "" : problem + "\n\n") + "The AI could not be set up: " + e.Message + " You can try again from Settings."; Log.Write("setup AI: " + e); }
                 }
             }
             SetBar(1);
         }
         catch (Exception e)
         {
-            Log.Write("install: " + e);
+            Log.Write("setup: " + e);
             installing = false;
             ShowDone(false, "Setup could not finish: " + e.Message);
             return;
@@ -313,35 +241,21 @@ class SetupWindow : Window
         ShowDone(true, problem);
     }
 
-    void ShowDone(bool installed, string problem)
+    void ShowDone(bool ready, string problem)
     {
         Clear();
-        page.Children.Add(Heading(!installed ? "Setup did not finish" : firstRun ? "Ready" : "Convert to Markdown is ready"));
-        if (installed && firstRun)
-            page.Children.Add(Paragraph("Right-click a file, then Convert to Markdown."));
-        else if (installed)
-        {
-            if (topMenu && problem == null)
-                page.Children.Add(Paragraph("Right-click a PDF, Word or PowerPoint file → Convert to Markdown. The .md file appears next to it. " +
-                                            "(If it doesn't show yet, sign out and back in once.)"));
-            else if (openWith)
-                page.Children.Add(Paragraph("Right-click a PDF, Word or PowerPoint file → Open with → Convert to Markdown. The .md file appears next to it."));
-            page.Children.Add(Paragraph("Several files at once: select them all, then right-click."));
-            if (startMenu) page.Children.Add(Paragraph("Settings are in the Start menu under Convert to Markdown."));
-        }
+        page.Children.Add(Heading(ready ? "Ready" : "Setup did not finish"));
+        if (ready) page.Children.Add(Paragraph("Right-click a file, then Convert to Markdown."));
         if (problem != null) page.Children.Add(Paragraph(problem, true));
         footNote.Text = "";
-        if (installed && firstRun)
+        if (ready)
             // Settings tests this PC's speed by itself when it opens (and picks Faster or More accurate)
             Buttons(("Open Settings", () => OpenSettingsHere(Ai.Enabled), false), ("Finish", Close, true));
-        else if (installed)
-            Buttons(("Open Settings", () => { try { Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); } catch { } Close(); }, false),
-                    ("Finish", Close, true));
         else
             Buttons(("Close", Close, true));
     }
 
-    /// <summary>Store version: "Skip" keeps the defaults (no AI download yet; Windows OCR for pictures).</summary>
+    /// <summary>"Skip": no AI download for now; the quick built-in reader reads pictures.</summary>
     void SkipWelcome()
     {
         if (preview) { Close(); return; }                // preview: change nothing
@@ -350,7 +264,7 @@ class SetupWindow : Window
         Close();
     }
 
-    /// <summary>Store version: opens Settings in this same copy of the app.</summary>
+    /// <summary>Opens Settings in this same copy of the app.</summary>
     void OpenSettingsHere(bool pcSetup)
     {
         var s = new SettingsWindow(pcSetup);
@@ -461,7 +375,7 @@ class SetupWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var logo = new Image { Source = MainWindow.LoadLogo(16), Width = 16, Height = 16, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
-        var title = new TextBlock { Text = "Convert to Markdown Setup", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = "Convert to Markdown", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(title, 1);
         var glyph = new TextBlock { Text = "", FontFamily = Icons, FontSize = 10, Foreground = Fg, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var close = new Border { Width = 46, Height = 32, Background = Brushes.Transparent, Child = glyph };

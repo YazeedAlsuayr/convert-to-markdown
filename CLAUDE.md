@@ -116,15 +116,12 @@ PublisherName `Yazeed Alsuayr`). Raise `Version` for every upload (last number s
 | `ExcelFormat.cs` | (stage 3, new) Excel number formats → displayed text: dates, times, %, currency, thousands, `(negatives)`, scientific, `General` (0.30000000000000004 → 0.3), built-in format ids, 1900/1904 dates. |
 | `Ai.cs` | llama.cpp server start/stop, GPU→CPU fallback, `AskAsync`, prompts (`DescribePrompt`, `PicturePrompt`, `PictureTextPrompt`, `FullPrompt`, `Symbols`), answer cleanup, model download/setup (`SetupAsync`), `Settings` (UseAi, Model, Describe in `settings.json`), `JobObject`. |
 | `Vocabulary.cs` | Word list for handwriting "possible: …" suggestions: the document's own words + a built-in medical list (keep it). |
-| `SetupWindow.cs` | First-run / Setup.exe welcome screens: choose AI model (Qwen / Gemma / No AI), Describe tick, download. |
+| `SetupWindow.cs` | First start (Store): one screen to choose the AI (Qwen / Gemma / No AI), Describe tick, folder, download, "Ready". |
 | `SettingsWindow.cs` | Settings window (no file given): AI on/off, Describe, models (download/delete), "Convert files…". |
-| `Installer.cs` | Non-Store install for the current user (`%LOCALAPPDATA%\Programs\ConvertToMarkdown`, Open with, Send to, Start menu, Settings > Apps uninstall). To be retired in stage 9. |
-| `MenuCommand.cs`, `MenuPackage.cs`, `MakeMenuPackage.ps1` | Windows 11 top-level right-click entry for the non-Store build (COM `-Embedding` server + small signed MSIX). The Store package adds the menu itself. |
+| `MenuCommand.cs` | The Windows 11 right-click entry of the Store package (COM `-Embedding` server); its file types must match `Store/AppxManifest.xml`. |
 | `MakeStorePackage.ps1`, `Build Store package.cmd`, `Test Store package.cmd` | Store MSIX: stages files, includes the llama.cpp engine in the package (Store rule: no downloaded programs; cached in `engine-cache/`), runs makepri (`resources.pri`), makeappx; `-Test` makes a signed test package and installs it. Output: `StorePackage\`. |
-| `Store/AppxManifest.xml`, `Package/AppxManifest.xml`, `Package/Assets/` (58 PNGs) | Store manifest (+ assets, `BackgroundColor="#005FB8"` to avoid an orange tile plate). |
-| `Build.cmd` | Old self-contained single-file build + `Convert to Markdown Setup.exe` (to be retired). |
+| `Store/AppxManifest.xml`, `Package/Assets/` (58 PNGs) | Store manifest and its pictures (`BackgroundColor="#005FB8"` to avoid an orange tile plate). |
 | `Test.cmd` | **Quick test:** drag files onto it → builds (`test-build.log`) → `dotnet run -c Release --no-build -- <files>`. |
-| `Check AI.cmd`, `Set up AI.cmd`, `Set up Qwen.cmd`, `Use Qwen.cmd`, `Use Gemma.cmd`, `Remove Gemma.cmd`, `Settings.cmd` | Small helpers that call the app with flags. |
 | `README.md`, `STORE LISTING v2.1.txt`, `STORE STEPS.txt`, `PRIVACY POLICY.txt`, `THIRD-PARTY NOTICES.txt`, `LICENSE`, `docs/index.html` | Public text. README and Store listing were made general on `dev`. |
 
 Target: `net8.0-windows10.0.19041.0`, WPF, `RollForward=Major`, PdfPig 0.1.9 (NuGet), Windows APIs
@@ -258,7 +255,7 @@ picture decoder fails = damaged picture; saving the .md fails = read-only folder
 (HResult 112/39). AI warm-up moved to after the file opened (`Converter.WarmUpAi`). Window shows up to 4 reasons
 (240 chars each) + "…and N more". Test files: `Tests/private/errors/` (A–I broken + Z good; F and G are simulated
 Office headers, not real Office files; H is locked by PowerShell during the test; readonly-folder gets an icacls
-write-deny during the test). All 9 give the right message; Z still converts; AI not started for A–H. Messages are short (one sentence + fix). Old .doc/.ppt/.xls added to the menu lists (Store and Package manifests, `Installer.Types`, file picker) so the message is reachable; tested with J/K/L.
+write-deny during the test). All 9 give the right message; Z still converts; AI not started for A–H. Messages are short (one sentence + fix). Old .doc/.ppt/.xls added to the menu lists (Store and Package manifests, `MenuCommand.Types`, file picker) so the message is reachable; tested with J/K/L.
 
 ### Stage 7 — "Set up for your PC" ✅ done (parts A and B committed and pushed on `dev`, 28 Nov)
 Part A (`PcSetup.cs`, a page of the Settings window — `partial class SettingsWindow`, shared `Frame()`):
@@ -364,8 +361,8 @@ the AI files are visible; the open folder is used, and picking a file means its 
 to pictures without showing a window.
 Setup (Store first start) is one screen now: logo + "never uploaded", three AI boxes (name, size, Recommended, details
 behind ⓘ, visible warning when Gemma would be slow), Describe tick, folder + free space + Change…, Skip / Download.
-Done screen: "Ready", Open Settings (speed test runs there), Finish. The old Setup.exe screens keep their steps (to be
-retired in stage 9). See it with `--preview-setup` (downloads and saves nothing).
+Done screen: "Ready", Open Settings (speed test runs there), Finish. The old Setup.exe screens were removed in stage 9.
+See it with `--preview-setup` (downloads and saves nothing).
 Colors (owner's choice, Settings and setup): fills, borders and dots #2A78D6 with white on it, in both modes; small
 blue text uses `AccentText` (#6CA8F0 dark, #1F66BD light) for readability. The logo and app icon stay #005FB8.
 Light/dark: windows switch while open (`MainWindow.FollowTheme` on WM_SETTINGCHANGE "ImmersiveColorSet";
@@ -377,7 +374,15 @@ Progress bar (progress window and setup download): slim (6 px), round ends, #2A7
 a sliding piece while nothing is done yet, then forward at the speed of "time left", never backwards, at most 25%
 past what is really done, full only when saved. The bar had jumped page by page since the first version.
 
-### Stage 9 — testing setup and tidy-up (todo)
+### Stage 9 — testing setup and tidy-up (part 1 of 4 done)
+Plan agreed 29 Nov, one part at a time: **1. remove old installer and helpers ✅** (Installer.cs, MenuPackage.cs,
+MakeMenuPackage.ps1, Package/AppxManifest.xml, Build.cmd and 7 helper .cmd files; `MakeStorePackage.ps1` now restores
+the packaging tools itself and makes/trusts the test certificate when missing; the command flags such as `--setup-ai`
+stay). **2. .NET 10. 3. "(Test)" copy, `1 - Test update.cmd`, `2 - Build Store package.cmd` with version bump and
+`Output`, `--quiet` mode. 4. folders (optional, last).** A leftover old Setup exe sits in
+`%LOCALAPPDATA%ProgramsConvertToMarkdown` on the owner's PC (not listed in Settings > Apps).
+
+Earlier notes:
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;
 `2 - Build Store package.cmd` with automatic version bump and an `Output\` folder; `Source\` and `Tools\`
 folders; retire the Setup.exe/Installer path (Store only); move target to **.NET 10** (.NET 8 is out of

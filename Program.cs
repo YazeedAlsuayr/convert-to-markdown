@@ -32,45 +32,27 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        // started by Windows for the right-click menu entry, or as administrator to trust the menu package
+        // started by Windows for the right-click menu entry
         if (args.Any(a => a.Equals("-Embedding", StringComparison.OrdinalIgnoreCase) || a.Equals("/Embedding", StringComparison.OrdinalIgnoreCase)))
         {
             MenuCommand.RunServer();
             return 0;
         }
         UseOwnTaskbarIcon();
-        int trust = Array.IndexOf(args, "--trust-cert");
-        if (trust >= 0 && trust + 1 < args.Length)
-            return MenuPackage.TrustCertificate(args[trust + 1]);
-
         Directory.CreateDirectory(CacheDir);
 
-        // Store version, first start without files: the welcome screens (choose the AI) instead of Setup
+        // Store version, first start without files: the welcome screen (choose the AI)
         if (IsStore && !Settings.Exists && !args.Any(a => !a.StartsWith("--")))
         {
             var welcomeApp = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
-            return welcomeApp.Run(new SetupWindow(firstRun: true));
+            return welcomeApp.Run(new SetupWindow());
         }
 
-        // Uninstall (from Settings > Apps) and Setup ("Convert to Markdown Setup.exe", or --install).
-        // Not in the Store version: Windows installs and uninstalls it.
-        if (!IsStore && args.Contains("--uninstall"))
-        {
-            Installer.UninstallInteractive();
-            return 0;
-        }
-        string myName = Path.GetFileNameWithoutExtension(Environment.ProcessPath ?? "");
-        if (!IsStore && (args.Contains("--install") || myName.Contains("Setup", StringComparison.OrdinalIgnoreCase)))
-        {
-            var setupApp = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
-            return setupApp.Run(new SetupWindow());
-        }
-
-        // --preview-setup: the first-run setup screens, without downloading or changing anything (to look at them)
+        // --preview-setup: the first-start screen, without downloading or changing anything (to look at them)
         if (args.Contains("--preview-setup"))
         {
             var previewApp = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
-            return previewApp.Run(new SetupWindow(firstRun: true, preview: true));
+            return previewApp.Run(new SetupWindow(preview: true));
         }
 
         // AI commands: --setup-ai, --remove-ai, --ai on|off

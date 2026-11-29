@@ -53,8 +53,7 @@ F. UPDATES LATER
   Windows updates everyone's copy by itself.
 
 NOTE: Microsoft signs the package with your publisher name, so people see you as the publisher
-and get no "Unknown publisher" warning. The Setup.exe from Build.cmd still works, but it keeps
-showing the warning; use the Store link to share the app.
+and get no "Unknown publisher" warning. Use the Store link to share the app.
 
 G. PRIVACY POLICY ONLINE
   It is docs/index.html in the GitHub repository. Turn on GitHub Pages (repository Settings > Pages >
