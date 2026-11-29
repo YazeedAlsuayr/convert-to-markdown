@@ -4,7 +4,8 @@ Apps and games > Convert to Markdown > the new submission > Store listings > Eng
 Also in that submission: Properties > Privacy policy URL =
 https://yazeedalsuayr.github.io/convert-to-markdown/
 
-"What's new" lists only what is finished so far (stages 1 and 2). Update it before you submit.
+"What's new" covers everything since 2.0 (updated 29 Nov 2026).
+Pictures for this submission: the "Store pictures" folder in the project (not on GitHub).
 
 
 ==================== DESCRIPTION ====================
@@ -54,13 +55,25 @@ Free and open source
 
 ==================== WHAT'S NEW IN 2.1 ====================
 
-- Much better PDF layout: columns in the right order, real tables, nested and numbered lists, superscripts, footnotes and links
-- Headers and footers that repeat on every page are written once; blank pages are marked
-- Highlights are now exact, word for word
-- Handwritten notes are now read by the built-in AI, which is far more accurate
-- Symbols in pictures (arrows, plus and minus signs, bullets) are copied as drawn
-- Arabic lists and percentages are written correctly
-- The app checks your PC and suggests the best AI: Gemma 4 on graphics cards with 6 GB or more (faster, better handwriting), Qwen3-VL on smaller ones
+- Much better PDF layout: columns in reading order, real tables, nested and numbered lists, links; headers and footers are written once
+- Highlights are exact, word for word
+- Better Excel, Word and PowerPoint: number formats, hidden parts left out, charts with their numbers, numbered lists
+- Handwritten notes are read by the built-in AI, far more accurately
+- New AI choice: Gemma 4, suggested automatically for graphics cards with 6 GB or more; Qwen3-VL for smaller ones
+- Simpler Settings with a quick speed test for your PC, and a one-screen first start
+- New look: smooth progress bar, better time left for one file or many, light and dark mode
+- Clear messages when a file is password-protected, damaged or in an old Office format
+- Choose where the AI files are saved
+
+
+==================== SCREENSHOT CAPTIONS (paste under each picture, 200 characters at most) ====================
+
+1 documents to Markdown: Turn a PDF, Word, PowerPoint or Excel file into clean Markdown. Lists, tables and links are kept, and text in pictures is read too.
+2 right-click: Right-click a file, choose Convert to Markdown, and the .md file appears next to it.
+3 handwriting and pictures: Notes, screenshots, scans and charts become text you can search and edit.
+4 private AI: The AI runs on your PC. Your files are never uploaded. Or skip the AI altogether.
+5 progress: Convert one file or many at once, with progress and time left.
+6 settings: Choose speed or accuracy. The app measures your PC and shows the time for each.
 
 
 ==================== SEARCH TERMS (up to 7) ====================

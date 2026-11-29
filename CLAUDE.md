@@ -385,6 +385,12 @@ minutes off, "Almost done" for 2.5 min). **3. "(Test)" copy, `1 - Test update.cm
 `Output/`, `--quiet` mode. 4. folders (optional, last).** A leftover old Setup exe sits in
 `%LOCALAPPDATA%\Programs\ConvertToMarkdown` on the owner's PC (not listed in Settings > Apps).
 
+**New logo and Store pictures (29 Nov, committed and pushed on `dev`):** logo A (same blue tile, M and arrow with one weight and
+height, flat tops; 2 px heavier and 1.14x larger mark at 32 px and below) is now in `markdown.ico` and the 58
+`Package/Assets` PNGs (same pixel sizes and margins). Store pictures (6 light + 6 dark screenshots, wide art, 300x300
+tile icon; made-up sample files only, no headlines; box/poster art are for games only) are in `Store pictures/`
+(git-ignored locally) with a copy in a Desktop folder. Captions are in `STORE LISTING v2.1.txt`.
+
 Earlier notes:
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;
 `2 - Build Store package.cmd` with automatic version bump and an `Output\` folder; `Source\` and `Tools\`
