@@ -198,13 +198,7 @@ static class Converter
                                       : 0.3 * pictures + 0.2 * Math.Min(ink, 60));
                 if (speed != null)
                 {
-                    bool scanned = allLines[i].Count == 0 && pg.NumberOfImages > 0;
-                    // each picture by its size: rendered at 220 dpi (points × 220 / 72), as the AI gets it
-                    double pageSeconds = 0.3 + pictureRects.Sum(r => PcCheck.PictureSeconds(speed, r.W * 220 / 72, r.H * 220 / 72,
-                                                                                   Settings.Describe, Settings.Describe ? 1280 : 1600))
-                              + (Settings.Describe ? speed.LayoutSec : 0)
-                              + (ink > 0 ? (Settings.HandwritingAi ? speed.NoteSec + 0.5 : 0.3) : 0)   // ~1 handwriting question per page with ink (some have only highlighter)
-                              + (scanned && pictures == 0 ? 1.5 * speed.PictureSec : 0);                      // a scanned page: one big picture
+                    double pageSeconds = PageSeconds(speed, pictureRects, ink, allLines[i].Count == 0 && pg.NumberOfImages > 0);
                     estimate += pageSeconds;
                     // progress counted in the same expected seconds, so "half done" means "half the time gone"
                     // and the time left counts down evenly
@@ -1226,6 +1220,63 @@ static class Converter
         return string.Join(" ", outp);
     }
 
+    // ======================= how long a file should take (from this PC's speed test) =======================
+    /// <summary>Expected seconds for one PDF page: each picture by its size (rendered at 220 dpi, points × 220 / 72, as the
+    /// AI gets it), one handwriting question when it has pen strokes, the layout when "Describe" is on.</summary>
+    static double PageSeconds(PcCheck.Speed speed, List<R> pictureRects, int ink, bool scanned) =>
+        0.3 + pictureRects.Sum(r => PcCheck.PictureSeconds(speed, r.W * 220 / 72, r.H * 220 / 72, Settings.Describe, Settings.Describe ? 1280 : 1600))
+            + (Settings.Describe ? speed.LayoutSec : 0)
+            + (ink > 0 ? (Settings.HandwritingAi ? speed.NoteSec + 0.5 : 0.3) : 0)
+            + (scanned && pictureRects.Count == 0 ? 1.5 * speed.PictureSec : 0);           // a scanned page: one big picture
+
+    /// <summary>Expected seconds for a picture file: the whole picture by its size, plus the description when on.</summary>
+    static double PictureFileSeconds(PcCheck.Speed speed, double width, double height) =>
+        PcCheck.PictureSeconds(speed, width, height, false)
+        + (Settings.Describe ? PcCheck.PictureSeconds(speed, width, height, true, 1280) : 0);
+
+    /// <summary>
+    /// A quick look at a file that is waiting (pages, pictures and their sizes) for the "time left" of several files:
+    /// expected seconds, without starting the AI. Without a speed test (or no AI) a rough guess, only to compare files.
+    /// A file that can't be read counts as one second; its conversion reports what is wrong.
+    /// </summary>
+    public static async Task<double> EstimateAsync(string path)
+    {
+        try
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            var speed = Ai.Enabled ? PcCheck.Load(Settings.PcTest) : null;
+            if (ext == ".pdf")
+            {
+                using var pdf = PigDocument.Open(path);
+                double total = 0.5;
+                for (int i = 1; i <= pdf.NumberOfPages; i++)
+                {
+                    var page = pdf.GetPage(i);
+                    var rects = PictureRects(page, skipBanners: true);
+                    int ink = 0;
+                    try { ink = page.ExperimentalAccess.GetAnnotations().Count(a => a.Type == UglyToad.PdfPig.Annotations.AnnotationType.Ink); } catch { }
+                    total += speed == null ? 0.3 + 0.3 * rects.Count
+                                           : PageSeconds(speed, rects, ink, page.Letters.Count == 0 && page.NumberOfImages > 0);
+                }
+                return total;
+            }
+            if (ImageTypes.Contains(ext))
+            {
+                if (speed == null) return 1;
+                var picture = await StorageFile.GetFileFromPathAsync(path);
+                using var stream = await picture.OpenReadAsync();
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                return 0.5 + PictureFileSeconds(speed, decoder.PixelWidth, decoder.PixelHeight);
+            }
+            return await OfficeConverter.EstimateAsync(path, speed);
+        }
+        catch (Exception e)
+        {
+            Log.Write($"time estimate for {Path.GetFileName(path)}: {e.Message}");
+            return 1;
+        }
+    }
+
     // ======================= pictures (png, jpg...) =======================
     static async Task<string> ImageAsync(string path, IProgress<Step> progress, CancellationToken ct)
     {
@@ -1242,9 +1293,7 @@ static class Converter
         WarmUpAi(ct);
         var speed = Ai.Enabled ? PcCheck.Load(Settings.PcTest) : null;
         if (speed != null)          // the whole picture by its size, plus the description when on
-            progress.Report(new Step("Reading the text in the picture", 0.2,
-                4 + PcCheck.PictureSeconds(speed, decoder.PixelWidth, decoder.PixelHeight, false)
-                  + (Settings.Describe ? PcCheck.PictureSeconds(speed, decoder.PixelWidth, decoder.PixelHeight, true, 1280) : 0)));
+            progress.Report(new Step("Reading the text in the picture", 0.2, 4 + PictureFileSeconds(speed, decoder.PixelWidth, decoder.PixelHeight)));
         double max = OcrEngine.MaxImageDimension;
         double s = Math.Min(1.0, max / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var transform = new BitmapTransform

@@ -82,6 +82,39 @@ sealed class OfficeConverter : IDisposable
 
     public void Dispose() => zip.Dispose();
 
+    /// <summary>The pictures the AI will read in this file (tiny icons and drawings in formats it doesn't get are left
+    /// out) and the expected seconds for them: each by its size, read from its header (the AI gets at most 1280 wide).</summary>
+    static async Task<(int pictures, double seconds)> PictureSecondsAsync(ZipArchive zip, PcCheck.Speed speed)
+    {
+        var media = zip.Entries.Where(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase) && e.Length > 3000
+                                           && Path.GetExtension(e.Name).ToLowerInvariant() is not (".emf" or ".wmf" or ".svg")).ToList();
+        double seconds = 0;
+        foreach (var e in media.Take(60))
+        {
+            double w = 900, h = 540;                  // unknown size: count it like the test picture
+            try
+            {
+                using var ms = new MemoryStream();
+                using (var s = e.Open()) s.CopyTo(ms);
+                ms.Position = 0;
+                var dec = await BitmapDecoder.CreateAsync(ms.AsRandomAccessStream());
+                w = dec.PixelWidth; h = dec.PixelHeight;
+            }
+            catch { }
+            seconds += w < 40 || h < 25 ? 0 : PcCheck.PictureSeconds(speed, w, h, Settings.Describe, 1280);
+        }
+        seconds += Math.Max(0, media.Count - 60) * speed.PictureSec;
+        return (media.Count, seconds);
+    }
+
+    /// <summary>A quick look for "time left" when several files wait (see Converter.EstimateAsync).</summary>
+    public static async Task<double> EstimateAsync(string path, PcCheck.Speed speed)
+    {
+        if (speed == null) return 1;
+        using var zip = ZipFile.OpenRead(path);
+        return 1 + (await PictureSecondsAsync(zip, speed)).seconds;
+    }
+
     public static async Task<string> ConvertAsync(string path, IProgress<Step> progress, CancellationToken ct)
     {
         using var c = new OfficeConverter(path, progress, ct);
@@ -94,28 +127,10 @@ sealed class OfficeConverter : IDisposable
         var speed = Ai.Enabled ? PcCheck.Load(Settings.PcTest) : null;
         if (speed != null)
         {
-            var media = c.zip.Entries.Where(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase) && e.Length > 3000
-                                                 && Path.GetExtension(e.Name).ToLowerInvariant() is not (".emf" or ".wmf" or ".svg")).ToList();
-            int pictures = media.Count;
+            var (pictures, seconds) = await PictureSecondsAsync(c.zip, speed);
             if (pictures > 0)
             {
-                // each picture by its size (read from its header; the AI gets it at most 1280 pixels wide)
-                double estimate = 4 + 1;
-                foreach (var e in media.Take(60))
-                {
-                    double w = 900, h = 540;                  // unknown size: count it like the test picture
-                    try
-                    {
-                        using var ms = new MemoryStream();
-                        using (var s = e.Open()) s.CopyTo(ms);
-                        ms.Position = 0;
-                        var dec = await BitmapDecoder.CreateAsync(ms.AsRandomAccessStream());
-                        w = dec.PixelWidth; h = dec.PixelHeight;
-                    }
-                    catch { }
-                    estimate += w < 40 || h < 25 ? 0 : PcCheck.PictureSeconds(speed, w, h, Settings.Describe, 1280);
-                }
-                estimate += Math.Max(0, pictures - 60) * speed.PictureSec;
+                double estimate = 4 + 1 + seconds;                 // starting the AI, opening the file
                 Log.Write($"time estimate from the speed test: {estimate:0} s ({pictures} pictures)");
                 progress.Report(new Step("Opening the file", 0, estimate));
             }

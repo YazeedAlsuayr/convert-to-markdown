@@ -28,6 +28,14 @@ class MainWindow : Window
     readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     double barValue;                                  // what the bar shows now
     double barReal;                                   // the share really done (pages, pictures, files)
+    int barTotal;                                     // the number of files the bar was drawn for
+
+    // several files: each one's expected seconds (from a quick look at it), so "time left" and the bar know a
+    // lecture from a tiny picture
+    readonly Dictionary<string, double> expected = new(StringComparer.OrdinalIgnoreCase);
+    string current;                                   // the file being converted
+    double doneExpected, doneSeconds;                 // finished files: what was expected, what it really took
+    bool looking;
     readonly DispatcherTimer glide = new() { Interval = TimeSpan.FromMilliseconds(30) };
     DateTime glidedAt;
 
@@ -259,7 +267,48 @@ class MainWindow : Window
         if (finished && !running)
             StartWork();                    // new files after the last batch finished
         else
+        {
             UpdateCount();
+            LookAhead();
+        }
+    }
+
+    /// <summary>Estimates the waiting files in the background (a quick look, nothing is converted yet).</summary>
+    async void LookAhead()
+    {
+        if (looking) return;
+        looking = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // the waiting files, and the current one if files were added after it started
+        while (!Program.Pending.IsEmpty && Program.Pending.ToArray().Prepend(current)
+                   .FirstOrDefault(p => p != null && !p.StartsWith(Program.SetupAiJob) && !expected.ContainsKey(p)) is { } next)
+            expected[next] = await Task.Run(() => Converter.EstimateAsync(next));
+        if (expected.Count > 1)
+            Log.Write($"looked at the files in {clock.Elapsed.TotalSeconds:0.0} s: {expected.Count} files, {expected.Values.Sum():0} s expected");
+        looking = false;
+    }
+
+    /// <summary>
+    /// Several files: what is left of the current one (its estimate, then more and more its own speed) plus the
+    /// estimates of the waiting ones, adjusted by how this PC did on the finished ones. "done" is the share of the
+    /// whole batch, counted in the same seconds.
+    /// </summary>
+    bool BatchLeft(out double left, out double done)
+    {
+        left = done = 0;
+        if (current == null || !expected.TryGetValue(current, out double size)) return false;
+        // not before every waiting file was looked at: guessing the others from the first one gives a wild number
+        if (Program.Pending.ToArray().Any(p => !p.StartsWith(Program.SetupAiJob) && !expected.ContainsKey(p))) return false;
+        double rest = Program.Pending.ToArray().Sum(p => expected.TryGetValue(p, out var e) ? e : 0);
+        double since = (DateTime.Now - fileStarted).TotalSeconds;
+        double model = Math.Max(1, frac > 0.02 ? size * (1 - frac) : size - since);
+        double own = frac > 0.1 ? since * (1 - frac) / frac : -1;
+        double trust = own < 0 ? 0 : Math.Clamp((frac - 0.1) / 0.45, 0, 1);
+        double pace = doneExpected <= 0 ? 1
+                    : 1 + Math.Clamp(doneExpected / 30, 0, 1) * (Math.Clamp(doneSeconds / doneExpected, 0.5, 2) - 1);
+        left = (1 - trust) * model + trust * own + rest * pace;
+        done = (doneExpected + size * frac) / Math.Max(1, doneExpected + size + rest);
+        return true;
     }
 
     void UpdateCount()
@@ -286,6 +335,9 @@ class MainWindow : Window
         buttons.Children.Clear();
         buttons.Children.Add(MakeButton("Cancel", Cancel));
         barValue = barReal = 0;
+        barTotal = 0;
+        doneExpected = doneSeconds = 0;
+        current = null;
         glidedAt = default;
         glide.Start();
         ticker.Start();
@@ -312,6 +364,11 @@ class MainWindow : Window
             fileStarted = DateTime.Now;
             UpdateCount();
             bool setup = path.StartsWith(Program.SetupAiJob);
+            current = setup ? null : path;
+            // one file alone needs no extra look: the converter sends its own estimate
+            if (!setup && !Program.Pending.IsEmpty && !expected.ContainsKey(path)) expected[path] = await Task.Run(() => Converter.EstimateAsync(path));
+            fileStarted = DateTime.Now;
+            LookAhead();
             var setupModel = setup ? Ai.Find(path.Substring(Program.SetupAiJob.Length).Trim(':')) ?? Ai.Current : null;
             if (setup) title.Text = "Setting up the AI";
             file.Text = setup ? $"{setupModel.Name} for Convert to Markdown  ·  {setupModel.Size}, one time" : Path.GetFileName(path);
@@ -337,6 +394,12 @@ class MainWindow : Window
                 failed.Add((setup ? "AI setup" : Path.GetFileName(path), setup ? e.Message : Converter.Explain(e)));
                 Log.Write("failed " + path + ": " + e);
             }
+            if (current != null && expected.TryGetValue(current, out double took))
+            {
+                doneExpected += took;
+                doneSeconds += (DateTime.Now - fileStarted).TotalSeconds;
+            }
+            current = null;
             index++;
         }
         running = false;
@@ -347,7 +410,19 @@ class MainWindow : Window
     {
         if (finished) return;
         double overall = (index + frac) / Math.Max(total, 1);
+        bool batch = BatchLeft(out double batchLeft, out double batchDone) && total > 1;
+        if (batch) overall = batchDone;
+        else if (total > 1 && looking)              // still looking at the waiting files (a few seconds)
+        {
+            eta.Text = "Calculating time left…";
+            return;
+        }
         SetBar(overall);
+        if (total != barTotal)                      // files were added: the bar may step back to the new share
+        {
+            if (barTotal > 0) barValue = Math.Min(barValue, overall);
+            barTotal = total;
+        }
         double spent = (DateTime.Now - started).TotalSeconds;
         // the speed is measured from when real work starts (starting the AI and opening the file come first and
         // would make the first guesses far too long)
@@ -357,7 +432,8 @@ class MainWindow : Window
         double live = liveReady ? timeSince * (1 - overall) / doneSince : -1;   // speed so far × part still to do
 
         double left;
-        if (total == 1 && fileEstimate > 0)
+        if (batch) left = batchLeft;
+        else if (total == 1 && fileEstimate > 0)
         {
             // one file with an estimate from this PC's speed test: shown at once (no "Calculating…"); as the file
             // goes on, the live speed counts more and more, so a busy PC or an unusual file corrects it

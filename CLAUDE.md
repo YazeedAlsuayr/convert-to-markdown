@@ -374,13 +374,16 @@ Progress bar (progress window and setup download): slim (6 px), round ends, #2A7
 a sliding piece while nothing is done yet, then forward at the speed of "time left", never backwards, at most 25%
 past what is really done, full only when saved. The bar had jumped page by page since the first version.
 
-### Stage 9 — testing setup and tidy-up (part 1 of 4 done)
+### Stage 9 — testing setup and tidy-up (part 2 of 4 done)
 Plan agreed 29 Nov, one part at a time: **1. remove old installer and helpers ✅** (Installer.cs, MenuPackage.cs,
 MakeMenuPackage.ps1, Package/AppxManifest.xml, Build.cmd and 7 helper .cmd files; `MakeStorePackage.ps1` now restores
 the packaging tools itself and makes/trusts the test certificate when missing; the command flags such as `--setup-ai`
-stay). **2. .NET 10. 3. "(Test)" copy, `1 - Test update.cmd`, `2 - Build Store package.cmd` with version bump and
-`Output`, `--quiet` mode. 4. folders (optional, last).** A leftover old Setup exe sits in
-`%LOCALAPPDATA%ProgramsConvertToMarkdown` on the owner's PC (not listed in Settings > Apps).
+stay). **2. .NET 10 ✅** (`net10.0-windows10.0.19041.0`; 16 kit and private files converted by the .NET 8 and .NET 10
+Store-style builds: identical .md files, 358 s vs 359 s; package 7 MB smaller). **Also done: time left for several files** (`Converter.EstimateAsync` looks at every waiting file, `MainWindow.BatchLeft`;
+bar weighted the same way). 16 files: first guess 358 s vs 346 s real, on average 14 s off, worst 36 s (before: up to
+minutes off, "Almost done" for 2.5 min). **3. "(Test)" copy, `1 - Test update.cmd`, `2 - Build Store package.cmd` with version bump and
+`Output/`, `--quiet` mode. 4. folders (optional, last).** A leftover old Setup exe sits in
+`%LOCALAPPDATA%\Programs\ConvertToMarkdown` on the owner's PC (not listed in Settings > Apps).
 
 Earlier notes:
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;
