@@ -373,6 +373,9 @@ Light/dark: windows switch while open (`MainWindow.FollowTheme` on WM_SETTINGCHA
 a switched window is pixel-identical to a fresh one (Settings, Advanced, setup); progress window switches and back.
 Background (owner picked sample 2 of 3, 29 Nov): acrylic (`DWMWA_SYSTEMBACKDROP_TYPE` 3) under the window color at
 80% (`Glass` brush), header as its own strip, choice boxes and setup cards on a light `Card` fill.
+Progress bar (progress window and setup download): slim (6 px), round ends, #2A78D6 (`Bar`), no border. It glides (`MainWindow.Glide`, 30 ms):
+a sliding piece while nothing is done yet, then forward at the speed of "time left", never backwards, at most 25%
+past what is really done, full only when saved. The bar had jumped page by page since the first version.
 
 ### Stage 9 — testing setup and tidy-up (todo)
 A "(Test)" named copy of the app so a test build doesn't clash with the installed one; `1 - Test update.cmd`;

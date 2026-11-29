@@ -238,11 +238,16 @@ class SetupWindow : Window
         page.Children.Add(Heading(firstRun ? "Getting ready" : "Installing"));
         var step = Paragraph(firstRun ? "Saving your choices" : "Copying the app");
         var detail = new TextBlock { FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        var fill = new System.Windows.Shapes.Rectangle { Fill = Bar, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        var track = new Border { Height = 10, Margin = new Thickness(0, 14, 0, 0), Background = Track, BorderBrush = Line, BorderThickness = new Thickness(1), Child = fill };
-        double value = 0;
-        void SetBar(double v) { value = Math.Clamp(v, 0, 1); fill.Width = Math.Max(0, (track.ActualWidth - 2) * value); }
-        track.SizeChanged += (_, _) => SetBar(value);
+        var fill = new System.Windows.Shapes.Rectangle { Fill = Bar, HorizontalAlignment = HorizontalAlignment.Left, Width = 0, RadiusX = 3, RadiusY = 3 };
+        var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 14, 0, 0), Background = Track, Child = fill };
+        double value = 0, shown = 0;
+        void SetBar(double v) => value = Math.Clamp(v, 0, 1);
+        void Draw() => fill.Width = Math.Max(0, track.ActualWidth * shown);
+        var glide = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };     // the bar moves smoothly
+        glide.Tick += (_, _) => { shown += (value - shown) * 0.15; Draw(); };
+        glide.Start();
+        track.SizeChanged += (_, _) => Draw();
+        track.Unloaded += (_, _) => glide.Stop();
         page.Children.Add(step);
         page.Children.Add(detail);
         page.Children.Add(track);
@@ -520,7 +525,7 @@ class SetupWindow : Window
             Hover = C(0x0F, 0, 0, 0); Solid = C(255, 0xF3, 0xF3, 0xF3); Glass = C(0xCC, 0xF3, 0xF3, 0xF3); Track = C(0x1A, 0, 0, 0);
             Green = C(255, 0x0F, 0x7B, 0x0F); Orange = C(255, 0xC2, 0x5B, 0x00);
         }
-        Bar = C(255, 0x06, 0xB0, 0x25);
+        Bar = C(255, 0x2A, 0x78, 0xD6);
     }
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);

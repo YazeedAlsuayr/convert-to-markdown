@@ -1,5 +1,5 @@
 // The progress window: compact like the Run box (Win + R), see-through acrylic backdrop,
-// a more frosted title area, the green rectangular bar of the Windows file-copy dialog,
+// a more frosted title area, a slim blue bar that moves smoothly,
 // and a text-only finish screen with just "Close".
 
 using System.Runtime.InteropServices;
@@ -18,7 +18,7 @@ class MainWindow : Window
 {
     // ---- colours (Windows 11 Fluent values) ----
     bool dark = IsDarkMode();
-    Brush Fg, Sub, Err, Head, Line, Track, TrackEdge, Bar, BtnBg, BtnHover, BtnPress, BtnEdge, Solid, Glass;
+    Brush Fg, Sub, Err, Head, Line, Track, Bar, BtnBg, BtnHover, BtnPress, BtnEdge, Solid, Glass;
 
     // ---- parts that change ----
     readonly Image bigLogo = new();
@@ -26,7 +26,10 @@ class MainWindow : Window
     readonly Border track = new();
     readonly System.Windows.Shapes.Rectangle fill = new();
     readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-    double barValue;
+    double barValue;                                  // what the bar shows now
+    double barReal;                                   // the share really done (pages, pictures, files)
+    readonly DispatcherTimer glide = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    DateTime glidedAt;
 
     // ---- work ----
     CancellationTokenSource cts = new();
@@ -138,17 +141,19 @@ class MainWindow : Window
         row.Children.Add(texts);
         body.Children.Add(row);
 
-        // green rectangular bar, like the file-copy dialog
+        // a slim blue bar with round ends
         fill.Fill = Bar;
         fill.HorizontalAlignment = HorizontalAlignment.Left;
         fill.Width = 0;
-        track.Height = 10;
+        track.Height = 6;
+        track.CornerRadius = new CornerRadius(3);
+        fill.RadiusX = fill.RadiusY = 3;
         track.Margin = new Thickness(0, 12, 0, 0);
         track.Background = Track;
-        track.BorderBrush = TrackEdge;
-        track.BorderThickness = new Thickness(1);
         track.Child = fill;
-        track.SizeChanged += (_, _) => SetBar(barValue);
+        track.SizeChanged += (_, _) => fill.Width = Math.Max(0, track.ActualWidth * barValue);
+        glide.Tick += (_, _) => Glide();
+        Closed += (_, _) => glide.Stop();
         body.Children.Add(track);
         root.Children.Add(body);
 
@@ -211,10 +216,41 @@ class MainWindow : Window
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Repaint(VisualTreeHelper.GetChild(d, i));
     }
 
-    void SetBar(double v)
+    /// <summary>How much is really done; the bar glides towards it (see Glide).</summary>
+    void SetBar(double v) => barReal = Math.Clamp(v, 0, 1);
+
+    /// <summary>
+    /// Moves the bar a little, about 30 times a second. At the start (the AI is loading, nothing done yet) a short piece
+    /// slides across. Then the bar glides forward at the speed of "time left", catches up quickly when a page or picture
+    /// is done, never goes backwards, never runs far past what is really done, and is full only when the file is saved.
+    /// </summary>
+    void Glide()
     {
-        barValue = Math.Clamp(v, 0, 1);
-        fill.Width = Math.Max(0, (track.ActualWidth - 2) * barValue);
+        var now = DateTime.Now;
+        double dt = glidedAt == default ? 0 : Math.Min(0.25, (now - glidedAt).TotalSeconds);
+        glidedAt = now;
+        double width = track.ActualWidth, sinceStart = (now - started).TotalSeconds;
+        if (!finished && barReal <= 0.005 && barValue <= 0 && (fileEstimate <= 0 || sinceStart < 4))
+        {
+            double piece = width * 0.25, x = -piece + (width + piece) * (sinceStart % 1.4 / 1.4);
+            fill.Margin = new Thickness(Math.Max(0, x), 0, 0, 0);
+            fill.Width = Math.Max(0, Math.Min(width, x + piece) - Math.Max(0, x));
+            return;
+        }
+        fill.Margin = new Thickness(0);
+        if (barReal > barValue) barValue += (barReal - barValue) * Math.Min(1, dt * 6);     // catches up in half a second
+        if (!finished)
+        {
+            double limit = Math.Min(0.99, barReal + 0.25);          // a slow picture: the bar slows down and waits here
+            double left = shownLeft > 1 ? shownLeft : 60;
+            if (barValue < limit) barValue += dt * (1 - barValue) / left * Math.Clamp((limit - barValue) / 0.1, 0, 1);
+        }
+        else if (barReal - barValue < 0.001)
+        {
+            barValue = barReal;
+            glide.Stop();
+        }
+        fill.Width = Math.Max(0, width * barValue);
     }
 
     // ================= work =================
@@ -249,6 +285,9 @@ class MainWindow : Window
         eta.Text = "";
         buttons.Children.Clear();
         buttons.Children.Add(MakeButton("Cancel", Cancel));
+        barValue = barReal = 0;
+        glidedAt = default;
+        glide.Start();
         ticker.Start();
 
         var done = new List<string>();
@@ -538,7 +577,7 @@ class MainWindow : Window
             Fg = C(255, 255, 255, 255); Sub = C(255, 0xC5, 0xC5, 0xC5); Err = C(255, 0xFF, 0x99, 0xA4);
             Head = C(0x1F, 255, 255, 255);               // more frosted title area
             Line = C(0x26, 255, 255, 255);
-            Track = C(0x66, 0, 0, 0); TrackEdge = C(0x40, 255, 255, 255);
+            Track = C(0x66, 0, 0, 0);
             BtnBg = C(0x0F, 255, 255, 255); BtnHover = C(0x15, 255, 255, 255); BtnPress = C(0x08, 255, 255, 255);
             BtnEdge = C(0x18, 255, 255, 255);
             Solid = C(255, 0x20, 0x20, 0x20); Glass = C(0xCC, 0x20, 0x20, 0x20);
@@ -548,12 +587,12 @@ class MainWindow : Window
             Fg = C(255, 0x1B, 0x1B, 0x1B); Sub = C(255, 0x5C, 0x5C, 0x5C); Err = C(255, 0xC4, 0x2B, 0x1C);
             Head = C(0x99, 255, 255, 255);
             Line = C(0x1A, 0, 0, 0);
-            Track = C(0x1A, 0, 0, 0); TrackEdge = C(0x45, 0, 0, 0);
+            Track = C(0x1A, 0, 0, 0);
             BtnBg = C(0xB3, 255, 255, 255); BtnHover = C(0x80, 0xF9, 0xF9, 0xF9); BtnPress = C(0x4D, 0xF9, 0xF9, 0xF9);
             BtnEdge = C(0x29, 0, 0, 0);
             Solid = C(255, 0xF3, 0xF3, 0xF3); Glass = C(0xCC, 0xF3, 0xF3, 0xF3);
         }
-        Bar = C(255, 0x06, 0xB0, 0x25);                  // Windows file-copy green
+        Bar = C(255, 0x2A, 0x78, 0xD6);                  // the same blue as the buttons
     }
 
     internal static ImageSource LoadLogo(int size)
