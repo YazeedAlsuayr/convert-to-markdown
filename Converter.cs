@@ -337,6 +337,7 @@ static class Converter
                 var notesOnPage = Cluster(writing);
                 progress.Report(new Step($"{here}  ·  reading handwriting", Done(i, 0.6)));
                 var read = await ReadHandwritingAsync(notesOnPage, vocab, ct);
+                RightToLeftRows(notesOnPage, read);
                 md.Append("\n### Handwriting (pen) - verify\n");
                 bool wroteNote = false;
                 string pageText = null;                       // the page's typed text, for the "possible:" guesses
@@ -679,6 +680,39 @@ static class Converter
         }
         JoinRows();                                           // a tail can bring two parts of a line together
         return notes.OrderBy(n => Math.Round(n.Box.Y0 / 25)).ThenBy(n => n.Box.X0).ToList();
+    }
+
+    static readonly Regex ArabicLetter = new(@"[؀-ۿ]"), LatinLetter = new(@"[A-Za-z]");
+
+    /// <summary>
+    /// Notes come ordered left to right on each line. When every note on a line was read as Arabic, the line is
+    /// put right to left (Arabic is written from the right), so a title written in two pieces keeps its order.
+    /// English lines and mixed lines stay as they are.
+    /// </summary>
+    static void RightToLeftRows(List<Note> notes, List<string> read)
+    {
+        for (int start = 0; start < notes.Count;)
+        {
+            int end = start + 1;                              // notes[start..end) = one line of notes
+            R first = notes[start].Box;
+            while (end < notes.Count)
+            {
+                R b = notes[end].Box;
+                double ov = Math.Min(first.Y1, b.Y1) - Math.Max(first.Y0, b.Y0);
+                if (ov < 0.5 * Math.Min(first.H, b.H)) break;
+                end++;
+            }
+            bool arabic = end - start > 1;
+            for (int k = start; k < end && arabic; k++)
+                arabic = read[k] != null && ArabicLetter.IsMatch(read[k]) && !LatinLetter.IsMatch(read[k]);
+            if (arabic)
+            {
+                var row = Enumerable.Range(start, end - start).OrderByDescending(k => notes[k].Box.X1)
+                                    .Select(k => (notes[k], read[k])).ToList();
+                for (int k = 0; k < row.Count; k++) (notes[start + k], read[start + k]) = row[k];
+            }
+            start = end;
+        }
     }
 
     // ---------------- handwriting ----------------
