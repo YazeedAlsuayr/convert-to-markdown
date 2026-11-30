@@ -373,7 +373,7 @@ class MainWindow : Window
             LookAhead();
             var setupModel = setup ? Ai.Find(path.Substring(Program.SetupAiJob.Length).Trim(':')) ?? Ai.Current : null;
             if (setup) title.Text = "Setting up the AI";
-            file.Text = setup ? $"{setupModel.Name} for Convert to Markdown  ·  {setupModel.Size}, one time" : Path.GetFileName(path);
+            file.Text = setup ? $"{setupModel.Name}  ·  {setupModel.Size}, one-time download" : Path.GetFileName(path);
             detail.Text = "";
             var token = cts.Token;
             try

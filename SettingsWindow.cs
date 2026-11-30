@@ -14,7 +14,7 @@ namespace ConvertToMarkdown;
 partial class SettingsWindow : Window
 {
     bool dark = MainWindow.IsDarkMode();
-    Brush Fg, Sub, Head, Line, BtnBg, BtnHover, BtnPress, BtnEdge, Accent, AccentText, AccentFg, Solid, Hover, Danger, Warn, Glass, Card;
+    Brush Fg, Sub, Head, Line, BtnBg, BtnHover, BtnPress, BtnEdge, Accent, AccentText, AccentFg, Solid, Hover, Danger, Warn, Glass, Card, Dialog, Dim;
     bool switching;                                   // true when handing over to the conversion window
 
     static readonly FontFamily Ui = new("Segoe UI Variable Text, Segoe UI");
@@ -437,11 +437,11 @@ partial class SettingsWindow : Window
                 string after = !inUse ? ""
                     : other != null ? $"\nThe app will switch to {other.Name}."
                     : "\nNo AI model will be left: pictures will be read by the quick built-in reader until you download one again.";
-                var answer = MessageBox.Show(this, $"Delete {m.Name} ({m.Size})?{after}\nYou can download it again later.", Program.AppName,
-                                             MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (answer != MessageBoxResult.Yes) return;
-                Ai.RemoveModel(m);
-                Refresh();
+                Confirm($"Delete {m.Name}?", $"This frees {m.Size} of space.{after.Replace("\n", " ")} You can download it again later.", "Delete", () =>
+                {
+                    Ai.RemoveModel(m);
+                    Refresh();
+                });
             }, false);
         if (button is FrameworkElement fe)
         {
@@ -522,6 +522,49 @@ partial class SettingsWindow : Window
         return b;
     }
 
+    /// <summary>
+    /// A question inside this window (Windows 11 style: the page dims, a card asks). Cancel is the safe choice:
+    /// Enter and Esc both cancel; only a click on the first button does it.
+    /// </summary>
+    void Confirm(string question, string explanation, string yes, Action onYes)
+    {
+        if (Content is not UIElement page) return;
+        Content = null;
+        var layer = new Grid();
+        layer.Children.Add(page);
+
+        var text = new StackPanel { Margin = new Thickness(20, 18, 20, 20) };
+        text.Children.Add(new TextBlock { Text = question, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = explanation, FontSize = 12, Foreground = Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+
+        void Done(bool ok)
+        {
+            PreviewKeyDown -= Keys;
+            layer.Children.Clear();
+            Content = page;
+            if (ok) onYes();
+        }
+        void Keys(object s, KeyEventArgs e)
+        {
+            if (e.Key is Key.Escape or Key.Enter) { e.Handled = true; Done(false); }
+        }
+        var doIt = MakeButton(yes, () => Done(true), true);
+        var cancel = MakeButton("Cancel", () => Done(false), false);
+        doIt.Margin = new Thickness(0);
+        var row = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Children = { doIt, cancel } };
+        var foot = new Border { Background = Solid, Padding = new Thickness(20, 16, 20, 16), CornerRadius = new CornerRadius(0, 0, 8, 8), Child = row };
+
+        var card = new Border
+        {
+            Background = Dialog, BorderBrush = BtnEdge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(24), MaxWidth = 340, VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel { Children = { text, foot } }
+        };
+        layer.Children.Add(new Border { Background = Dim, Child = card });
+        Content = layer;
+        PreviewKeyDown += Keys;
+    }
+
     static SolidColorBrush C(byte a, byte r, byte g, byte b) => new(Color.FromArgb(a, r, g, b));
 
     void UseTheme(bool isDark) => MainWindow.Recolor(this, () => { dark = isDark; MakeBrushes(); });
@@ -538,6 +581,7 @@ partial class SettingsWindow : Window
             Accent = C(255, 0x2A, 0x78, 0xD6); AccentText = C(255, 0x6C, 0xA8, 0xF0); AccentFg = C(255, 255, 255, 255);
             Hover = C(0x15, 255, 255, 255);
             Solid = C(255, 0x20, 0x20, 0x20); Glass = C(0xCC, 0x20, 0x20, 0x20); Card = C(0x0D, 255, 255, 255);
+            Dialog = C(255, 0x2B, 0x2B, 0x2B); Dim = C(0x80, 0, 0, 0);
         }
         else
         {
@@ -547,6 +591,7 @@ partial class SettingsWindow : Window
             Accent = C(255, 0x2A, 0x78, 0xD6); AccentText = C(255, 0x1F, 0x66, 0xBD); AccentFg = C(255, 255, 255, 255);
             Hover = C(0x0F, 0, 0, 0);
             Solid = C(255, 0xF3, 0xF3, 0xF3); Glass = C(0xCC, 0xF3, 0xF3, 0xF3); Card = C(0xB3, 255, 255, 255);
+            Dialog = C(255, 255, 255, 255); Dim = C(0x4D, 0, 0, 0);
         }
     }
 
