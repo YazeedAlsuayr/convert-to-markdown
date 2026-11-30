@@ -428,6 +428,11 @@ Store pictures": the right-click picture is a realistic Explorer with this PC's 
 icons (SVGs from `C:\Windows\SystemApps\MicrosoftWindows.Client.FileExp_*\FileExplorerExtensions\Assets\images`),
 made-up file names, no "(Test)", made-up user "Sam" in paths.
 
+**Release 2.1 submitted (30 Nov):** `dev` merged into `main` (fast-forward, both at 61dae8c). Partner Center submission 2:
+package 2.1.0.0 (validated; 2.0.0.0 removed), English listing (description, What's new, 9 features, 6 light screenshots
+with captions, hero art, tile icon, short description, 6 keywords, copyright), privacy URL = GitHub Pages; runFullTrust
+note kept from 2.0. Submitted for certification (usually hours, up to 3 business days; publishes automatically).
+
 ### Release 2.1 (after stage 9)
 Partner Center → new submission: upload the 2.1 MSIX, paste `STORE LISTING v2.1.txt`, set Privacy policy
 URL to https://yazeedalsuayr.github.io/convert-to-markdown/ (currently points elsewhere).
