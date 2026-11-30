@@ -236,7 +236,7 @@ class SetupWindow : Window
                         SetBar(0.05 + 0.95 * s.Frac);
                     });
                     var token = cts.Token;
-                    try { await Task.Run(() => Ai.SetupAsync(m, progress, token)); }
+                    try { await Task.Run(() => Ai.SetupAsync(m, progress, token, timeLeftInLine: true)); }
                     catch (OperationCanceledException) { problem = (problem == null ? "" : problem + "\n\n") + "The AI download was stopped. Download it any time from Settings (it continues where it stopped)."; }
                     catch (Exception e) { problem = (problem == null ? "" : problem + "\n\n") + "The AI could not be set up: " + e.Message + " You can try again from Settings."; Log.Write("setup AI: " + e); }
                 }

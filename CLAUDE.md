@@ -409,6 +409,18 @@ folders; retire the Setup.exe/Installer path (Store only); move target to **.NET
 support); fix `Test.cmd`'s "no SDK" message (points to the dead .NET 8 page). Idea: a `--quiet` flag that
 converts without showing the window and exits with a code (for automated tests).
 
+**Release checks (30 Nov):** real first start of a fresh "(Test)" install with a real Qwen download into the app's own
+folder ✅ (fingerprints OK, AI started on the graphics card); Gemma downloaded from Settings ✅ (Settings opens again);
+uninstalling the Test app deleted both downloads ✅; no graphics card simulated (`GGML_VK_VISIBLE_DEVICES=-1`) →
+"using the processor", Word kit file same text, 29 s vs 23 s ✅. A real weak PC is not tested (owner has none).
+**To test a real download on the owner's PC, hide his AI folder first** (rename `ai\model`): otherwise the app uses it,
+and setup's Use default / Change… MOVE it into the test app's folder (which an uninstall deletes) — this happened once
+and was moved back. Download time left (30 Nov): bytes still to come (this file + the next) ÷ speed averaged over
+~10 s by time (`SpeedWindow`; the first 10 s = plain average), + 3.5 s per GB for the fingerprint check and first AI
+start (Gemma: 18 s after the last byte); reported every 0.5 s on a clock (`Step.Left`), so a stalled download shows
+"Waiting for the internet connection…". Grey-line time only on the setup screen; the progress window shows it at the
+bottom. Qwen download: first guess 69 s vs 82 s real, within 1-13 s throughout (before, Gemma: 59 s short at first).
+
 ### Release 2.1 (after stage 9)
 Partner Center → new submission: upload the 2.1 MSIX, paste `STORE LISTING v2.1.txt`, set Privacy policy
 URL to https://yazeedalsuayr.github.io/convert-to-markdown/ (currently points elsewhere).

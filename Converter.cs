@@ -22,7 +22,9 @@ using WinPdfPage = Windows.Data.Pdf.PdfPage;
 namespace ConvertToMarkdown;
 
 /// <param name="Estimate">seconds the whole file should take, from this PC's speed test (sent once, at the start; -1 = none)</param>
-readonly record struct Step(string Detail, double Frac, double Estimate = -1);
+/// <summary>Estimate = seconds the whole file should take (from the speed test). Left = seconds still to go, measured
+/// directly (AI downloads; +∞ = the download is waiting for the connection).</summary>
+readonly record struct Step(string Detail, double Frac, double Estimate = -1, double Left = -1);
 
 /// <summary>A problem with the file itself, with a message written for the user (shown as it is).</summary>
 sealed class FriendlyException : Exception

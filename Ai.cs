@@ -654,7 +654,7 @@ static class Ai
     }
 
     // ---------------- one-time setup: download the engine and the model ----------------
-    public static async Task<string> SetupAsync(Model model, IProgress<Step> progress, CancellationToken ct)
+    public static async Task<string> SetupAsync(Model model, IProgress<Step> progress, CancellationToken ct, bool timeLeftInLine = false)
     {
         Directory.CreateDirectory(ModelDir);
         using var dl = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
@@ -717,10 +717,15 @@ static class Ai
                 throw new FriendlyException($"Not enough free space for {model.Name}: it needs {Gb(need)}, and {root.TrimEnd('\\')} has {Gb(free)} free. " +
                                             "Free some space, or choose another folder for the AI files.");
         }
+        // The time left counts both files (while the picture reader downloads, the main file is still to come) and
+        // what comes after the download: checking the fingerprints and the first start of the AI. Measured on a
+        // GTX 1070: Gemma (5.15 GB) took 18 s after the last byte, so about 3.5 s per GB.
+        long mainStillToCome = official.GetValueOrDefault(model.File).size;
+        double afterwards = 3.5 * official.Values.Sum(o => o.size) / 1e9;
         await DownloadAsync(dl, model.Url + model.Vision, Path.Combine(ModelDir, model.Vision), $"Downloading {model.Name}'s picture reader",
-                            official.GetValueOrDefault(model.Vision), progress, 0.06, 0.16, ct);
+                            official.GetValueOrDefault(model.Vision), progress, 0.06, 0.16, ct, mainStillToCome, afterwards, timeLeftInLine);
         await DownloadAsync(dl, model.Url + model.File, Path.Combine(ModelDir, model.File), $"Downloading {model.Name}",
-                            official.GetValueOrDefault(model.File), progress, 0.16, 0.95, ct);
+                            official.GetValueOrDefault(model.File), progress, 0.16, 0.95, ct, 0, afterwards, timeLeftInLine);
         Settings.Model = model.Id;                       // switch to the model just set up
         Stop();
 
@@ -754,9 +759,9 @@ static class Ai
     }
 
     static async Task DownloadAsync(HttpClient dl, string url, string dest, string label, (long size, string sha) official,
-                                    IProgress<Step> progress, double from, double to, CancellationToken ct)
+                                    IProgress<Step> progress, double from, double to, CancellationToken ct, long after = 0, double afterwards = 0, bool timeLeft = false)
     {
-        await DownloadFileAsync(dl, url, dest, label, progress, from, to, ct);
+        await DownloadFileAsync(dl, url, dest, label, progress, from, to, ct, after, afterwards, timeLeft);
         if (official.size == 0 && official.sha == null) return;     // already there before, or the website gave no info
         // the finished file must be exactly the official one: else it is damaged (it would fail later in a confusing way)
         string part = dest;
@@ -778,7 +783,7 @@ static class Ai
     }
 
     static async Task DownloadFileAsync(HttpClient dl, string url, string dest, string label,
-                                        IProgress<Step> progress, double from, double to, CancellationToken ct)
+                                        IProgress<Step> progress, double from, double to, CancellationToken ct, long after = 0, double afterwards = 0, bool timeLeft = false)
     {
         if (File.Exists(dest)) { progress.Report(new Step(label + "  ·  already done", to)); return; }
         string part = dest + ".part";
@@ -799,28 +804,64 @@ static class Ai
         await using (var dst = new FileStream(part, have > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
         {
             var buf = new byte[1 << 20];
-            long done = have, lastDone = have;
+            var done = new long[] { have };                 // bytes so far (read by the reporter below)
             var clock = Stopwatch.StartNew();
-            double lastTick = 0, speed = 0;
-            int n;
-            while ((n = await src.ReadAsync(buf, ct)) > 0)
+            // Progress is reported on a clock (every 0.5 s), not when data arrives, so a stalled download is noticed.
+            using var stopReports = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var reports = Task.Run(async () =>
             {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct);
-                done += n;
-                double now = clock.Elapsed.TotalSeconds;
-                if (now - lastTick >= 0.5)
+                long lastDone = have;
+                double lastTick = 0, speed = -1;
+                while (true)
                 {
-                    double inst = (done - lastDone) / Math.Max(now - lastTick, 0.001);
-                    speed = speed == 0 ? inst : 0.8 * speed + 0.2 * inst;
-                    lastDone = done;
+                    try { await Task.Delay(500, stopReports.Token); } catch (OperationCanceledException) { return; }
+                    double now = clock.Elapsed.TotalSeconds, dt = now - lastTick;
+                    long d = Interlocked.Read(ref done[0]);
+                    double inst = (d - lastDone) / Math.Max(dt, 0.001);
+                    lastDone = d;
                     lastTick = now;
-                    double f = total > 0 ? (double)done / total : 0;
-                    string size = total > 0 ? $"{Gb(done)} of {Gb(total)}" : Gb(done);
-                    progress.Report(new Step($"{label}  ·  {size}  ·  {speed / 1e6:0.0} MB/s", from + (to - from) * f));
+                    // Average speed over about the last 10 s, weighted by time, so a short burst or pause doesn't swing
+                    // it. In the first 10 s it is simply the average since the start (no bias from a guessed start).
+                    // While nothing arrives, the speed falls, so the time left grows instead of freezing.
+                    speed = speed < 0 ? inst : speed + (inst - speed) * Math.Max(1 - Math.Exp(-dt / SpeedWindow), dt / now);
+                    double f = total > 0 ? (double)d / total : 0;
+                    string size = total > 0 ? $"{Gb(d)} of {Gb(total)}" : Gb(d);
+                    bool stalled = now >= 3 && speed < 20_000;     // under 20 KB/s: waiting for the connection
+                    double left = total <= 0 || now < 3 ? -1
+                                : stalled ? double.PositiveInfinity
+                                : (total - d + after) / speed + afterwards;
+                    // the time left in the text only on the first-start screen (the progress window shows it at the bottom)
+                    string text = $"{label}  ·  {size}  ·  {speed / 1e6:0.0} MB/s"
+                                + (stalled ? "  ·  waiting for the connection" : timeLeft && left > 0 ? "  ·  " + TimeLeft(left) : "");
+                    progress.Report(new Step(text, from + (to - from) * f, Left: left));
                 }
+            });
+            try
+            {
+                int n;
+                while ((n = await src.ReadAsync(buf, ct)) > 0)
+                {
+                    await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                    Interlocked.Add(ref done[0], n);
+                }
+            }
+            finally
+            {
+                stopReports.Cancel();
+                await reports;
             }
         }
         File.Move(part, dest, true);
+    }
+
+    const double SpeedWindow = 10;                          // seconds the download speed is averaged over
+
+    /// <summary>"about 40 s left", "about 3 min left", "about 1 h 10 min left" (download speed changes, so rounded).</summary>
+    static string TimeLeft(double seconds)
+    {
+        if (seconds < 60) return $"about {Math.Max(5, Math.Ceiling(seconds / 5) * 5):0} s left";
+        int min = (int)Math.Ceiling(seconds / 60);
+        return min < 60 ? $"about {min} min left" : $"about {min / 60} h {min % 60} min left";
     }
 
     public static string Gb(long b) => b >= 1e9 ? $"{b / 1e9:0.00} GB" : $"{b / 1e6:0} MB";

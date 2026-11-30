@@ -350,6 +350,7 @@ class MainWindow : Window
             if (!string.IsNullOrEmpty(s.Detail)) detail.Text = s.Detail;
             frac = Math.Clamp(s.Frac, 0, 1);
             if (s.Estimate > 0) fileEstimate = s.Estimate;   // from this PC's speed test: a time left straight away
+            if (s.Left != -1) { directLeft = s.Left; directAt = DateTime.Now; }   // AI download: measured time left
         });
 
         while (true)
@@ -361,6 +362,7 @@ class MainWindow : Window
             }
             frac = 0;
             fileEstimate = -1;
+            directLeft = -1;
             fileStarted = DateTime.Now;
             UpdateCount();
             bool setup = path.StartsWith(Program.SetupAiJob);
@@ -433,6 +435,15 @@ class MainWindow : Window
 
         double left;
         if (batch) left = batchLeft;
+        else if (total == 1 && double.IsPositiveInfinity(directLeft))
+        {
+            eta.Text = "Waiting for the internet connection…";
+            shownLeft = -1;                         // when data comes again, show the new time at once
+            return;
+        }
+        // AI download: the time left measured from the download speed (it includes checking the files and the
+        // first start of the AI); between two reports it is counted down with the clock
+        else if (total == 1 && directLeft >= 0) left = Math.Max(1, directLeft - (DateTime.Now - directAt).TotalSeconds);
         else if (total == 1 && fileEstimate > 0)
         {
             // one file with an estimate from this PC's speed test: shown at once (no "Calculating…"); as the file
@@ -480,6 +491,8 @@ class MainWindow : Window
 
     double lastEtaLog = -100, workStart = -1, workStartDone;   // -100: the first guess shown is logged at once
     double fileEstimate = -1;                         // seconds for the current file, from the speed test (-1 = none)
+    double directLeft = -1;                           // AI download: seconds left as measured (-1 = none, +∞ = stalled)
+    DateTime directAt;
     DateTime fileStarted = DateTime.Now;
 
 
