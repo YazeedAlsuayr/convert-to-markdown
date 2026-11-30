@@ -66,10 +66,35 @@ class Vocabulary
 
     readonly HashSet<string> docWords = new();       // the document's own typed words
 
+    // two words next to each other in the document ("acute kidney"): for each word, the words seen before and after it
+    readonly Dictionary<string, HashSet<string>> wordsBefore = new(), wordsAfter = new();
+
     public Vocabulary(IEnumerable<string> lectureText)
     {
-        foreach (var t in lectureText) docWords.UnionWith(WordsOf(t));
+        foreach (var t in lectureText)
+        {
+            docWords.UnionWith(WordsOf(t));
+            var w = Regex.Matches(t, "[A-Za-z]+").Select(m => m.Value.ToLowerInvariant()).ToList();
+            for (int i = 0; i + 1 < w.Count; i++)
+            {
+                (wordsBefore.TryGetValue(w[i + 1], out var b) ? b : wordsBefore[w[i + 1]] = new()).Add(w[i]);
+                (wordsAfter.TryGetValue(w[i], out var a) ? a : wordsAfter[w[i]] = new()).Add(w[i + 1]);
+            }
+        }
     }
+
+    /// <summary>Does the document have <paramref name="guess"/> right after (or before) a word like the note's neighbour?
+    /// The neighbour may itself be misspelled ("Kidny Filiar": "kidney failure" counts).</summary>
+    bool Neighbour(string neighbour, string guess, bool neighbourIsBefore)
+    {
+        if (neighbour == null || neighbour.Length < 2) return false;
+        if (!(neighbourIsBefore ? wordsBefore : wordsAfter).TryGetValue(guess, out var seen)) return false;
+        if (seen.Contains(neighbour)) return true;
+        return neighbour.Length >= 4 && seen.Any(x => x.Length >= 4 && Similar(neighbour, x) >= 0.75);
+    }
+
+    // extra score when the guess sits next to the same neighbour word in the document ("Acntc kidney" → acute)
+    const double ContextBonus = 0.08;
 
     public static string Key(string s) => Regex.Replace(s.ToLowerInvariant(), "[^a-z]", "");
 
@@ -144,7 +169,9 @@ class Vocabulary
             if (k.Length < 4 || !seen.Add(k)) continue;
             if (docWords.Contains(k) || nearWords.Contains(k) || pageWords.Contains(k) || Common.Contains(k) || MedicalSet.Value.Contains(k)) continue;
             bool realEnglish = English.Value.Contains(k);
-            var g = Guesses(k, nearWords, pageWords, realEnglish);
+            string before = i > 0 ? tokens[i - 1].Value.ToLowerInvariant() : null;
+            string after = i + 1 < tokens.Count ? tokens[i + 1].Value.ToLowerInvariant() : null;
+            var g = Guesses(k, nearWords, pageWords, realEnglish, before, after);
             if (g.Count == 0)
             {
                 // not a real word and no close guess: say so ("maybe misspelled"); short ALL-CAPS words are abbreviations
@@ -160,7 +187,8 @@ class Vocabulary
     }
 
     /// <summary>The best guesses for one word, with their scores (closeness + where the word is from).</summary>
-    List<(string w, double score)> Guesses(string k, HashSet<string> nearWords, HashSet<string> pageWords, bool english)
+    List<(string w, double score)> Guesses(string k, HashSet<string> nearWords, HashSet<string> pageWords, bool english,
+                                           string before = null, string after = null)
     {
         var cands = new Dictionary<string, (double score, double raw)>();
         void Add(IEnumerable<string> words, double bonus)
@@ -170,7 +198,11 @@ class Vocabulary
                 if (w == k) continue;
                 double raw = Similar(k, w);
                 if (raw < 0.55) continue;
-                if (!cands.TryGetValue(w, out var old) || raw + bonus > old.score) cands[w] = (raw + bonus, raw);
+                // context helps choose between fairly close guesses; it does not rescue a weak one
+                // ("Volimme Distirbution": "volume depletion" on the slide, but it was "distribution")
+                bool context = raw >= 0.65 && (Neighbour(before, w, true) || Neighbour(after, w, false));
+                double score = raw + bonus + (context ? ContextBonus : 0);
+                if (!cands.TryGetValue(w, out var old) || score > old.score) cands[w] = (score, raw);
             }
         }
         Add(nearWords, NearBonus);
