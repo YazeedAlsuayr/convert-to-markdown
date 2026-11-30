@@ -421,6 +421,13 @@ start (Gemma: 18 s after the last byte); reported every 0.5 s on a clock (`Step.
 "Waiting for the internet connection…". Grey-line time only on the setup screen; the progress window shows it at the
 bottom. Qwen download: first guess 69 s vs 82 s real, within 1-13 s throughout (before, Gemma: 59 s short at first).
 
+**Store package 2.1.0.0 built (30 Nov):** `Output\ConvertToMarkdown_2.1.0.0_x64.msix` (109 MB; identity, version and
+engine checked); `STORE LISTING v2.1.txt` updated (processor fallback, handwriting spelling hints, Arabic order, download
+time left). New Store pictures in `Store pictures\New (30 Nov)` and the owner's Desktop folder "Convert to Markdown -
+Store pictures": the right-click picture is a realistic Explorer with this PC's real file icons and Explorer's own menu
+icons (SVGs from `C:\Windows\SystemApps\MicrosoftWindows.Client.FileExp_*\FileExplorerExtensions\Assets\images`),
+made-up file names, no "(Test)", made-up user "Sam" in paths.
+
 ### Release 2.1 (after stage 9)
 Partner Center → new submission: upload the 2.1 MSIX, paste `STORE LISTING v2.1.txt`, set Privacy policy
 URL to https://yazeedalsuayr.github.io/convert-to-markdown/ (currently points elsewhere).

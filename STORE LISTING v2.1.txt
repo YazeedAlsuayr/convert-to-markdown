@@ -4,7 +4,7 @@ Apps and games > Convert to Markdown > the new submission > Store listings > Eng
 Also in that submission: Properties > Privacy policy URL =
 https://yazeedalsuayr.github.io/convert-to-markdown/
 
-"What's new" covers everything since 2.0 (updated 29 Nov 2026).
+"What's new" covers everything since 2.0 (updated 30 Nov 2026).
 Pictures for this submission: the "Store pictures" folder in the project (not on GitHub).
 
 
@@ -25,7 +25,7 @@ What it reads
 - Headers and footers that repeat on every page are written once, and blank pages are marked
 
 Built-in offline AI (optional)
-Choose an AI model on first start; the app suggests the best one for your PC. It is downloaded once and then works without the internet, on your graphics card. It reads the text in pictures and handwriting and can describe each page's layout. You can also skip the AI: a quick built-in reader then reads pictures and handwriting.
+Choose an AI model on first start; the app suggests the best one for your PC. It is downloaded once and then works without the internet, on your graphics card or, if your PC has none it can use, on the processor. It reads the text in pictures and handwriting and can describe each page's layout. Handwritten notes come with spelling suggestions taken from your own document, and words that look misspelled are marked. You can also skip the AI: a quick built-in reader then reads pictures and handwriting.
 
 Made for
 Students and teachers, office and research work, and anyone who wants the content of their files as text they can search, edit, summarize or reuse.
@@ -48,7 +48,7 @@ Keeps headings, columns, lists, tables and links in reading order
 Reads highlights and handwritten pen notes on PDFs
 Reads text inside pictures, screenshots, charts and scans
 English and Arabic, including right-to-left text
-Optional built-in AI that works offline on your graphics card
+Optional built-in AI that works offline, on your graphics card or processor
 Your files never leave your PC: no uploads, no accounts, no tracking
 Free and open source
 
@@ -59,11 +59,14 @@ Free and open source
 - Highlights are exact, word for word
 - Better Excel, Word and PowerPoint: number formats, hidden parts left out, charts with their numbers, numbered lists
 - Handwritten notes are read by the built-in AI, far more accurately
+- Spelling suggestions for handwritten notes, taken from your own document, and likely misspellings are marked
+- Arabic handwriting is listed in the right order, right to left
+- Works on PCs without a suitable graphics card: the AI then runs on the processor
 - New AI choice: Gemma 4, suggested automatically for graphics cards with 6 GB or more; Qwen3-VL for smaller ones
 - Simpler Settings with a quick speed test for your PC, and a one-screen first start
 - New look: smooth progress bar, better time left for one file or many, light and dark mode
 - Clear messages when a file is password-protected, damaged or in an old Office format
-- Choose where the AI files are saved
+- Choose where the AI files are saved, and see the time left while the AI downloads
 
 
 ==================== SCREENSHOT CAPTIONS (paste under each picture, 200 characters at most) ====================
